@@ -278,6 +278,27 @@ import UniformTypeIdentifiers
             _ = try await archive.recoverIntent(listingID: listingID, expectedOwner: otherAccount)
             fatalError("Must not recover listing from a different account")
         } catch KutanaPrivateSellerArchive.Rejection.invalidScope {}
+        let participantID = CKRecord.ID(recordName: "fictional-recruiter")
+        let outgoingRoot = KutanaPrivateCloud.makeRoot(kind: .outgoingConversation, id: thread, zone: outgoingZone)
+        let outgoingStream = KutanaPrivateMessage.Stream(rootID: outgoingRoot.recordID, senderID: appleOpaqueID,
+                                                        recipientID: participantID)
+        let messageDraft = try KutanaPrivateMessage.Draft(text: "  Échange fictif pour le poste  ")
+        let privateMessage = try KutanaPrivateMessage.makeRecord(messageDraft, stream: outgoingStream, at: now)
+        precondition(privateMessage.parent?.recordID == outgoingRoot.recordID)
+        precondition(privateMessage.recordID.zoneID == outgoingZone.zoneID)
+        precondition(privateMessage["body"] as? String == "Échange fictif pour le poste")
+        precondition(Set(privateMessage.allKeys()) == Set(["body", "sentAt"]))
+        let cvRoot = KutanaPrivateCloud.makeRoot(kind: .applicationCV, id: thread, zone: cvZone)
+        do {
+            let cvStream = KutanaPrivateMessage.Stream(rootID: cvRoot.recordID, senderID: appleOpaqueID,
+                                                      recipientID: participantID)
+            _ = try KutanaPrivateMessage.makeRecord(messageDraft, stream: cvStream, at: now)
+            fatalError("Must not attach a message to a CV zone")
+        } catch KutanaPrivateMessage.Rejection.invalidStream {}
+        do {
+            _ = try KutanaPrivateMessage.Draft(text: String(repeating: "x", count: 2001))
+            fatalError("Must reject an oversized message")
+        } catch KutanaPrivateMessage.Rejection.invalidText {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
