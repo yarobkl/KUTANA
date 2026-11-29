@@ -101,7 +101,7 @@ jobs:
               times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
           }
           let sorted = times.sorted()
-          let closePairs = zip(sorted, sorted.dropFirst()).filter { $1 > $0 && $1 - $0 < 0.15 }.count
+          let closePairs = zip(sorted, sorted.dropFirst()).filter { pair in pair.1 > pair.0 && pair.1 - pair.0 < 0.15 }.count
           print("Cold-launch recording frames: \(times.count); closely spaced frames: \(closePairs)")
           guard times.count >= 24, closePairs >= 20, reader.status == .completed else { exit(1) }
           SWIFT
