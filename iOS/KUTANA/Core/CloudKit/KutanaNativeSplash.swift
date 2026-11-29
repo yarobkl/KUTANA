@@ -1,134 +1,90 @@
 #if KUTANA_NATIVE_CANDIDATE
 import SwiftUI
-import UIKit
 
-/// A purely local, non-blocking launch presentation for the signed native app.
-/// The catalogue starts loading underneath; this view never waits for CloudKit.
+/// Starts the catalogue immediately and reveals that same live view as a rising card.
+/// The handoff is local and never waits for a network response or sign-in.
 struct KutanaNativeLaunch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var completed = false
+    @State private var titleVisible = false
+    @State private var lift: CGFloat = 0
+    @State private var complete = false
 
     var body: some View {
-        KutanaCloudPreview()
-            .overlay {
-                if !completed {
-                    KutanaNativeSplash {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                            completed = true
-                        }
-                    }
-                    .transition(.opacity)
-                    .zIndex(1)
-                }
-            }
-    }
-}
-
-private struct KutanaNativeSplash: View {
-    let finish: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var logoY: CGFloat = -520
-    @State private var logoScale: CGFloat = 0.78
-    @State private var wordProgress: CGFloat = 0
-    @State private var subtitleOpacity = 0.0
-    @State private var subtitleY: CGFloat = 12
-
-    var body: some View {
-        GeometryReader { geo in
-            let logoSide = min(112.0, max(88.0, geo.size.width * 0.28))
+        GeometryReader { proxy in
+            let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            let remaining = 1 - lift
             ZStack {
-                Color.white.ignoresSafeArea()
-
-                NativeSplashWave()
-                    .fill(LinearGradient(
-                        colors: [KutanaTheme.blue, Color(red: 0.02, green: 0.25, blue: 0.85)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ))
-                    .frame(height: min(240, max(155, geo.size.height * 0.28)))
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .accessibilityHidden(true)
-
-                VStack(spacing: 19) {
-                    Image("kutana_mark")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: logoSide, height: logoSide)
-                        .clipShape(RoundedRectangle(cornerRadius: logoSide * 0.23, style: .continuous))
-                        .shadow(color: KutanaTheme.blue.opacity(0.20), radius: 15, x: 0, y: 9)
-                        .offset(y: logoY)
-                        .scaleEffect(logoScale)
+                if !complete {
+                    KutanaMidnightSplash(titleVisible: titleVisible || reduceMotion)
                         .accessibilityHidden(true)
-
-                    VStack(spacing: 8) {
-                        Text("KUTANA")
-                            .font(.system(size: 32, weight: .black))
-                            .tracking(2)
-                            .foregroundStyle(KutanaTheme.ink)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .mask(alignment: .leading) {
-                                GeometryReader { bounds in
-                                    Rectangle().frame(width: bounds.size.width * wordProgress)
-                                }
-                            }
-                        Text("Le marché des opportunités")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .opacity(subtitleOpacity)
-                            .offset(y: subtitleY)
-                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 18)
-                .offset(y: -min(35, geo.size.height * 0.05))
+                KutanaCloudPreview()
+                    .clipShape(RoundedRectangle(cornerRadius: remaining * 32, style: .continuous))
+                    .scaleEffect(1 - remaining * 0.055, anchor: .bottom)
+                    .offset(y: reduceMotion ? 0 : remaining * fullHeight)
+                    .opacity(reduceMotion && !complete ? 0 : 1)
+                    .allowsHitTesting(complete)
+                    .accessibilityHidden(!complete)
+            }
+            .background {
+                if !complete {
+                    Color(red: 0.025, green: 0.045, blue: 0.11).ignoresSafeArea()
+                }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("KUTANA. Le marché des opportunités.")
-        .accessibilityIdentifier("kutana-native-splash")
-        .task {
+        .task(id: reduceMotion) { await playOpening() }
+    }
+
+    @MainActor
+    private func playOpening() async {
+        guard !complete else { return }
+        do {
             if reduceMotion {
-                logoY = 0
-                logoScale = 1
-                wordProgress = 1
-                subtitleOpacity = 1
-                subtitleY = 0
-                try? await Task.sleep(for: .milliseconds(350))
-            } else {
-                withAnimation(.spring(response: 0.90, dampingFraction: 0.78)) {
-                    logoY = 0
-                    logoScale = 1
-                }
-                try? await Task.sleep(for: .milliseconds(950))
-                guard !Task.isCancelled else { return }
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
-                withAnimation(.easeInOut(duration: 1.15)) { wordProgress = 1 }
-                try? await Task.sleep(for: .milliseconds(1180))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.45)) {
-                    subtitleOpacity = 1
-                    subtitleY = 0
-                }
-                try? await Task.sleep(for: .milliseconds(1500))
+                try await Task.sleep(for: .milliseconds(180))
+                lift = 1
+                complete = true
+                return
             }
-            guard !Task.isCancelled else { return }
-            finish()
+
+            withAnimation(.easeOut(duration: 0.34)) { titleVisible = true }
+            try await Task.sleep(for: .milliseconds(620))
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.72)) { lift = 1 }
+            try await Task.sleep(for: .milliseconds(740))
+            complete = true
+        } catch {
+            // A motion-setting change restarts the presentation using the new setting.
         }
     }
 }
 
-private struct NativeSplashWave: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 0, y: rect.height))
-        path.addCurve(to: CGPoint(x: rect.width, y: rect.height * 0.15),
-                      control1: CGPoint(x: rect.width * 0.45, y: rect.height * 0.85),
-                      control2: CGPoint(x: rect.width * 0.65, y: rect.height * 0.10))
-        path.addLine(to: CGPoint(x: rect.width, y: rect.height))
-        path.closeSubpath()
-        return path
+private struct KutanaMidnightSplash: View {
+    let titleVisible: Bool
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.025, green: 0.045, blue: 0.11)
+            RadialGradient(
+                colors: [KutanaTheme.blue.opacity(0.33), .clear],
+                center: .init(x: 0.5, y: 0.43), startRadius: 0, endRadius: 240
+            )
+            VStack(spacing: 16) {
+                Image("kutana_mark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 90, height: 90)
+                    .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+                    .shadow(color: KutanaTheme.blue.opacity(0.44), radius: 24, x: 0, y: 7)
+                Text("KUTANA")
+                    .font(.system(size: 29, weight: .bold))
+                    .tracking(4)
+                    .foregroundStyle(.white)
+            }
+            .scaleEffect(titleVisible ? 1 : 0.93)
+            .offset(y: titleVisible ? -18 : -6)
+            .opacity(titleVisible ? 1 : 0)
+        }
+        .ignoresSafeArea()
+        .accessibilityIdentifier("kutana-native-splash")
     }
 }
 #endif
