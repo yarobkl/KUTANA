@@ -15,19 +15,36 @@ struct KutanaCloudPreview: View {
     @State private var marketSearch = ""
     @State private var contract: String?
     @State private var category: String?
-    private let catalogue = KutanaCloudCatalogue()
-    private let identity = KutanaCloudIdentity()
+    @State private var tab: Tab
+    private let catalogue: KutanaCloudCatalogue?
+    private let identity: KutanaCloudIdentity?
+    private enum Tab: Hashable { case jobs, market, account }
+
+    init() {
+        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-kutanaVisualQA") {
+            catalogue = nil
+            identity = nil
+            _tab = State(initialValue: arguments.contains("-kutanaMarket") ? .market : .jobs)
+            return
+        }
+        #endif
+        catalogue = KutanaCloudCatalogue()
+        identity = KutanaCloudIdentity()
+        _tab = State(initialValue: .jobs)
+    }
 
     private enum CatalogueState: Equatable { case loading, ready, unavailable }
 
     var body: some View {
-        TabView {
-            jobsTab.tabItem { Label("Emploi", systemImage: "briefcase") }
-            marketTab.tabItem { Label("Annonces", systemImage: "tag") }
-            accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }
+        TabView(selection: $tab) {
+            jobsTab.tabItem { Label("Emploi", systemImage: "briefcase") }.tag(Tab.jobs)
+            marketTab.tabItem { Label("Annonces", systemImage: "tag") }.tag(Tab.market)
+            accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
         .task { await refreshIdentity() }
-        .task { await appleSession.restore() }
+        .task { if identity != nil { await appleSession.restore() } }
         .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
             appleSession.signOut()
         }
@@ -36,6 +53,12 @@ struct KutanaCloudPreview: View {
     private var jobsTab: some View {
         NavigationStack {
             List {
+                if jobSearch.isEmpty && contract == nil {
+                    KutanaCatalogueHero(eyebrow: "KUTANA · EMPLOI", title: "Le bon poste.\nPlus près de toi.",
+                                       subtitle: "Des opportunités qui comptent, dans ta ville.", symbol: "briefcase.fill")
+                        .listRowInsets(.init(top: 8, leading: 0, bottom: 4, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
                 let visible = jobs.filter {
                     $0.contract_type == (contract ?? $0.contract_type)
                         && matches(jobSearch, [$0.title, $0.company, $0.city])
@@ -74,6 +97,12 @@ struct KutanaCloudPreview: View {
     private var marketTab: some View {
         NavigationStack {
             List {
+                if marketSearch.isEmpty && category == nil {
+                    KutanaCatalogueHero(eyebrow: "KUTANA · ANNONCES", title: "Trouve la bonne affaire.",
+                                       subtitle: "Des objets à découvrir près de chez toi.", symbol: "tag.fill")
+                        .listRowInsets(.init(top: 8, leading: 0, bottom: 4, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
                 let visible = listings.filter {
                     $0.category == (category ?? $0.category)
                         && matches(marketSearch, [$0.title, $0.category, $0.city])
@@ -154,15 +183,11 @@ struct KutanaCloudPreview: View {
     private func detail(title: String, subtitle: String, label: String, city: String,
                         description: String, heading: String) -> some View {
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Text(subtitle).font(.headline)
-                    Label(city, systemImage: "mappin").foregroundStyle(.secondary)
-                    Text(label).font(.subheadline).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 8)
-            }
+            KutanaCatalogueHero(eyebrow: label, title: title, subtitle: subtitle,
+                               symbol: heading == "L’offre" ? "briefcase.fill" : "tag.fill", compact: true)
+                .listRowInsets(.init(top: 8, leading: 0, bottom: 8, trailing: 0))
+                .listRowBackground(Color.clear)
+            Label(city, systemImage: "mappin").foregroundStyle(.secondary)
             Section(heading) { Text(description).textSelection(.enabled) }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -218,6 +243,13 @@ struct KutanaCloudPreview: View {
     }
 
     @MainActor private func loadJobs() async {
+        guard let catalogue else {
+            #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+            jobs = KutanaCatalogueFixtures.jobs
+            jobState = .ready
+            #endif
+            return
+        }
         do {
             jobs = try await catalogue.publishedJobs(limit: 50)
             if let contract, !jobs.contains(where: { $0.contract_type == contract }) { self.contract = nil }
@@ -230,6 +262,13 @@ struct KutanaCloudPreview: View {
     }
 
     @MainActor private func loadListings() async {
+        guard let catalogue else {
+            #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+            listings = KutanaCatalogueFixtures.listings
+            marketState = .ready
+            #endif
+            return
+        }
         do {
             listings = try await catalogue.publishedListings(limit: 50)
             if let category, !listings.contains(where: { $0.category == category }) { self.category = nil }
@@ -241,6 +280,7 @@ struct KutanaCloudPreview: View {
     }
 
     @MainActor private func refreshIdentity() async {
+        guard let identity else { status = "Données fictives · Simulateur"; return }
         switch try? await identity.access() {
         case .accountAvailable?: status = "Compte iCloud disponible"
         case .browseOnly?: status = "Consultation sans compte iCloud"

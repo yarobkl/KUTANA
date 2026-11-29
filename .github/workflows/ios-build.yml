@@ -106,6 +106,15 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/KUTANACloudQADerivedData" \
             CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/kutana-cloudqa.log" 2>&1 || { tail -160 "$RUNNER_TEMP/kutana-cloudqa.log"; exit 1; }
+      - name: Capture actual KUTANA simulator screens
+        timeout-minutes: 8
+        run: bash ci/kutana-visual-qa.sh
+      - name: Upload KUTANA visual QA screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: kutana-visual-qa
+          path: ${{ runner.temp }}/kutana-visual-qa/*.png
+          if-no-files-found: error
       - name: Package compiled simulator app
         if: success()
         run: |
