@@ -54,6 +54,17 @@ import Foundation
             precondition(root.recordID.zoneID == zone.zoneID)
             precondition(root.allKeys().isEmpty)
         }
+        let appleOpaqueID = CKRecord.ID(recordName: "synthetic-cloudkit-user")
+        let publicAuthor = KutanaPublicRecordFactory.displayID(for: appleOpaqueID)
+        precondition(publicAuthor == KutanaPublicRecordFactory.displayID(for: appleOpaqueID))
+        precondition(publicAuthor != KutanaPublicRecordFactory.displayID(for: .init(recordName: "other-synthetic-user")))
+        let sampleDraft = try ListingDraftInput(category: "Véhicules", title: "Vélo de test",
+                                               description: "Une description fictive", city: "Brazzaville", price: "25000")
+        let publicListing = KutanaPublicRecordFactory.listing(sampleDraft, id: listingID, displayID: publicAuthor, publishedAt: now)
+        let publicFields = Set(["ownerID", "state", "publishedAt", "category", "title", "details", "city", "priceXAF", "expiresAt"])
+        precondition(Set(publicListing.allKeys()) == publicFields)
+        let decodedPublic = try KutanaCloudDecoding.listing(publicListing, now: now)
+        precondition(decodedPublic.seller_id == publicAuthor && decodedPublic.expires_at == now.addingTimeInterval(30 * 24 * 60 * 60))
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
