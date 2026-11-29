@@ -3,8 +3,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Development-only compose and review. It does not write to CloudKit yet:
-/// publishing waits for the signed Development and permissions test.
+/// Composition is read-only unless an isolated QA submission route is supplied.
 struct KutanaListingComposer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -17,6 +16,8 @@ struct KutanaListingComposer: View {
     @State private var processing = false
     @State private var error: String?
     @State private var review: KutanaListingReviewSnapshot?
+    let submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)?
+    init(submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)? = nil) { self.submitForQA = submitForQA }
     private let categories = ["Téléphones", "Informatique", "Électroménager", "Meubles", "Véhicules",
                               "Mode", "Maison", "Matériel professionnel", "Autres"]
 
@@ -93,7 +94,7 @@ struct KutanaListingComposer: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer", action: { dismiss() }) }
             }
             .sheet(item: $review) { snapshot in
-                KutanaListingReviewSheet(snapshot: snapshot)
+                KutanaListingReviewSheet(snapshot: snapshot, submitForQA: submitForQA)
             }
             .task { await loadVisualQAFixturesIfRequested() }
             .onChange(of: picked) { _, selection in
@@ -173,6 +174,14 @@ struct KutanaListingReviewSnapshot: Identifiable, Sendable {
 struct KutanaListingReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let snapshot: KutanaListingReviewSnapshot
+    let submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)?
+    init(snapshot: KutanaListingReviewSnapshot, submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)? = nil) {
+        self.snapshot = snapshot
+        self.submitForQA = submitForQA
+    }
+    @State private var confirm = false
+    @State private var state = Submission.idle
+    private enum Submission: Equatable { case idle, submitting, confirmed, uncertain }
 
     var body: some View {
         NavigationStack {
@@ -192,11 +201,48 @@ struct KutanaListingReviewSheet: View {
                         Label("\(snapshot.photos.count) photo(s) · la première est la couverture", systemImage: "photo.stack")
                     }
                 }
-                Section { Text("Aperçu de développement. Rien n’a été publié.").font(.footnote) }
+                Section {
+                    if submitForQA != nil {
+                        switch state {
+                        case .idle:
+                            Button("Tester la publication") { confirm = true }
+                        case .submitting:
+                            ProgressView("Vérification de la publication…")
+                        case .confirmed:
+                            Label("Publication de test confirmée", systemImage: "checkmark.circle")
+                        case .uncertain:
+                            Text("Publication non confirmée. Vérifie les annonces avant de réessayer.")
+                        }
+                        Text("Recette uniquement. N’utilise ni annonce réelle ni photo personnelle.").font(.footnote)
+                    } else {
+                        Text("Aperçu de développement. Rien n’a été publié.").font(.footnote)
+                    }
+                }
             }
             .navigationTitle("Aperçu")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Modifier") { dismiss() } } }
+            .interactiveDismissDisabled(state == .submitting)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(state == .idle ? "Modifier" : "Fermer") { dismiss() }
+                        .disabled(state == .submitting)
+                }
+            }
+            .confirmationDialog("Confirmer la publication de test", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Confirmer le test") {
+                    guard state == .idle, let submitForQA else { return }
+                    state = .submitting
+                    Task { @MainActor in
+                        do {
+                            try await submitForQA(snapshot)
+                            state = .confirmed
+                        } catch {
+                            state = .uncertain
+                        }
+                    }
+                }
+                Button("Annuler", role: .cancel) {}
+            }
         }
     }
 }

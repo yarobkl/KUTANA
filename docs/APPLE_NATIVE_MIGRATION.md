@@ -107,3 +107,10 @@ Apple Intelligence facultative : aide à écrire le titre et la description d’
 Le schéma `KUTANA-Native-Candidate` garde l’identifiant de l’app existante `fr.yaroconsulting.kutana`, mais ne compile ni les écrans historiques ni leur couche réseau. Le lancement ouvre la nouvelle interface et n’inclut pas les contenus de test CloudQA. Son Info.plist n’inclut ni configuration Supabase ni URL de rappel historique. La CI compile ce candidat pour iPhone sans signer et contrôle le binaire et le manifeste. Le schéma historique, les automatisations de livraison et les données d’origine sont inchangés. Pas de nouvel enregistrement App Store.
 
 Avant un upload, il reste à vérifier que le profil de distribution autorise Sign in with Apple et le conteneur CloudKit Production, que les droits et le schéma permettent les parcours visés, et à décider du périmètre de test sans données historiques si leur export reste indisponible. Ne jamais envoyer le schéma historique comme substitut. Aucun merge ni upload automatique pour ce candidat.
+
+
+## Gate for usable internal beta
+
+A signed package alone is not an acceptance result. On physical iPhone, with two accounts and a separate unrelated viewer, verify Apple session restoration; public catalogue read, explicit listing publication with ordered photos and creator-only editing; local favourites; private two-way messaging; verified application and recipient-only access to the CV. Keep old data untouched and obtain a verified export/migration or an explicit decision on handling unavailable historical listings. No public review. Until these pass, no TestFlight upload of this candidate.
+
+The listing review now has explicit test confirmation only on signed CloudQA Development on a physical device, with the separate launch argument -kutanaDevelopmentPublication, a signed-in Apple user, and a title beginning [QA KUTANA]. Never use personal photos or real offers during QA. An uncertain confirmation does not display a success or automatically retry. This route is excluded from the distribution candidate.

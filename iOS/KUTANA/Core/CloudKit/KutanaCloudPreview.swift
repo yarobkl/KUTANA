@@ -84,6 +84,24 @@ struct KutanaCloudPreview: View {
         _tab = State(initialValue: .jobs)
     }
 
+    private var listingPublicationQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)? {
+        #if KUTANA_CLOUD_QA && !targetEnvironment(simulator)
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-kutanaDevelopmentPublication"), appleSession.state == .signedIn {
+            return { snapshot in
+                guard appleSession.state == .signedIn, snapshot.input.p_title.hasPrefix("[QA KUTANA]") else {
+                    throw KutanaCloudPublication.Rejection.notConfirmed
+                }
+                let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
+                let review = KutanaCloudPublication.Review(.listing(snapshot.input, photos: snapshot.photos))
+                try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true)
+                await loadListings()
+            }
+        }
+        #endif
+        return nil
+    }
+
     private var jobSearchScope: KutanaCloudSearch { .init(text: jobSearch, filter: contract) }
     private var marketSearchScope: KutanaCloudSearch { .init(text: marketSearch, filter: category) }
 
@@ -227,7 +245,7 @@ struct KutanaCloudPreview: View {
                         .accessibilityIdentifier("kutana-create-listing")
                 }
             }
-            .sheet(isPresented: $showListingComposer) { KutanaListingComposer() }
+            .sheet(isPresented: $showListingComposer) { KutanaListingComposer(submitForQA: listingPublicationQA) }
             .refreshable { await loadListings() }
             .task(id: [marketSearch, category ?? ""]) {
                 if catalogue == nil {
