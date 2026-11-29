@@ -2,7 +2,7 @@ import CloudKit
 import Foundation
 
 @main struct CloudCatalogueSmoke {
-    static func main() throws {
+    static func main() async throws {
         let now = Date(timeIntervalSince1970: 2_000_000)
         let owner = UUID()
         let listingID = UUID()
@@ -65,6 +65,44 @@ import Foundation
         precondition(Set(publicListing.allKeys()) == publicFields)
         let decodedPublic = try KutanaCloudDecoding.listing(publicListing, now: now)
         precondition(decodedPublic.seller_id == publicAuthor && decodedPublic.expires_at == now.addingTimeInterval(30 * 24 * 60 * 60))
+        let review = KutanaCloudPublication.Review(.listing(sampleDraft))
+        let unavailable = KutanaCloudPublication(
+            accountStatus: { .noAccount },
+            creatorID: { fatalError("Should not request identity without an iCloud account") },
+            createRecord: { _ in fatalError("Must not publish without an iCloud account") }
+        )
+        do {
+            _ = try await unavailable.publish(review, confirmed: false, now: now)
+            fatalError("Must not publish an unconfirmed draft")
+        } catch KutanaCloudPublication.Rejection.notConfirmed {}
+        do {
+            _ = try await unavailable.publish(review, confirmed: true, now: now)
+            fatalError("Must not publish without an iCloud account")
+        } catch KutanaCloudPublication.Rejection.iCloudUnavailable {}
+
+        let publisher = KutanaCloudPublication(
+            accountStatus: { .available },
+            creatorID: { appleOpaqueID },
+            createRecord: { record in
+                precondition(Set(record.allKeys()) == publicFields)
+                precondition(record.recordChangeTag == nil)
+                let item = try KutanaCloudDecoding.listing(record, now: now)
+                precondition(item.seller_id == publicAuthor)
+                return .init(id: record.recordID, creator: appleOpaqueID)
+            }
+        )
+        let first = try await publisher.publish(review, confirmed: true, now: now)
+        let replay = try await publisher.publish(review, confirmed: true, now: now)
+        precondition(first == replay, "A repeated confirmation must target the same record")
+        let differentCreator = KutanaCloudPublication(
+            accountStatus: { .available },
+            creatorID: { appleOpaqueID },
+            createRecord: { .init(id: $0.recordID, creator: .init(recordName: "other-synthetic-user")) }
+        )
+        do {
+            _ = try await differentCreator.publish(review, confirmed: true, now: now)
+            fatalError("Must not report success for the wrong creator")
+        } catch KutanaCloudPublication.Rejection.unexpectedSavedRecord {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
