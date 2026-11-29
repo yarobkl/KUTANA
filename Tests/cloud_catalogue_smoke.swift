@@ -213,6 +213,31 @@ import UniformTypeIdentifiers
             _ = try await publishingMedia.publish(oversizedReview, confirmed: true, now: now)
             fatalError("Must not call transport with more than five photos")
         } catch KutanaCloudListingMedia.MediaError.tooMany {}
+        var withdraw = try KutanaSellerLifecycle(listingID: listingID, state: .published, action: .withdraw)
+        precondition(withdraw.next == .savePrivateSnapshot)
+        do {
+            try withdraw.acknowledge(.deletePublicProjection)
+            fatalError("Must not remove public data before the private snapshot exists")
+        } catch KutanaSellerLifecycle.Failure.unexpectedAcknowledgement {}
+        try withdraw.acknowledge(.savePrivateSnapshot)
+        try withdraw.acknowledge(.deletePublicProjection)
+        // An interruption between databases can be resumed with the same operation.
+        let restored = try JSONDecoder().decode(KutanaSellerLifecycle.self, from: JSONEncoder().encode(withdraw))
+        precondition(restored.operationID == withdraw.operationID && restored.next == .confirmPublicProjectionAbsent)
+        do {
+            _ = try restored.result()
+            fatalError("Must not declare the listing archived while public absence is unverified")
+        } catch KutanaSellerLifecycle.Failure.notFinished {}
+        try withdraw.acknowledge(.confirmPublicProjectionAbsent)
+        try withdraw.acknowledge(.commitPrivateState)
+        let archived = try withdraw.result()
+        precondition(archived == .archived)
+        var relist = try KutanaSellerLifecycle(listingID: listingID, state: archived, action: .relist)
+        try relist.acknowledge(.savePrivateSnapshot)
+        precondition(relist.next == .createPublicProjection)
+        var sold = try KutanaSellerLifecycle(listingID: listingID, state: .published, action: .markSold)
+        try sold.acknowledge(.savePrivateSnapshot)
+        precondition(sold.next == .markPublicSold)
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

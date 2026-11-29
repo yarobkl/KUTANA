@@ -104,6 +104,12 @@ struct KutanaListingComposer: View {
         #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("-kutanaVisualQA"), args.contains("-kutanaPhotoFixture"), photos.isEmpty else { return }
+        if args.contains("-kutanaPhotoReviewFixture") {
+            title = "Réfrigérateur 250 L d’occasion"
+            description = "Bon état. À récupérer à Moungali. Exemple de test."
+            price = "85000"
+            city = "Brazzaville"
+        }
         let colors: [UIColor] = [.systemBlue, .systemOrange]
         let size = CGSize(width: 128, height: 96)
         let renderer = UIGraphicsImageRenderer(size: size)
@@ -194,23 +200,63 @@ struct KutanaListingReviewSheet: View {
 struct KutanaListingGallery: View {
     let photos: [Data]
     @State private var selected = 0
+    @State private var fullscreen = false
 
     var body: some View {
         if !photos.isEmpty {
-            TabView(selection: $selected) {
-                ForEach(photos.indices, id: \.self) { index in
-                    if let image = UIImage(data: photos[index]) {
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color.black)
+            pager(tappable: true)
+                .frame(height: 260)
+                .fullScreenCover(isPresented: $fullscreen) {
+                    ZStack(alignment: .topLeading) {
+                        Color.black.ignoresSafeArea()
+                        pager(tappable: false)
+                        Button { fullscreen = false } label: {
+                            Image(systemName: "xmark")
+                                .font(.headline)
+                                .padding(13)
+                                .background(.white.opacity(0.18), in: Circle())
+                        }
+                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
+                        .padding(16)
+                        .accessibilityLabel("Fermer l’album")
+                        .accessibilityIdentifier("kutana-close-photo-album")
+                    }
+                    .safeAreaInset(edge: .bottom) {
+                        Text("Photo \(selected + 1) sur \(photos.count)")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.bottom, 20)
+                    }
+                }
+        }
+    }
+
+    private func pager(tappable: Bool) -> some View {
+        TabView(selection: $selected) {
+            ForEach(photos.indices, id: \.self) { index in
+                if let image = UIImage(data: photos[index]) {
+                    if tappable {
+                        Button { fullscreen = true } label: { albumImage(image) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Ouvrir la photo \(index + 1) sur \(photos.count)")
+                            .accessibilityIdentifier("kutana-open-photo-\(index)")
+                            .tag(index)
+                    } else {
+                        albumImage(image)
                             .accessibilityLabel("Photo \(index + 1) sur \(photos.count)")
                             .tag(index)
                     }
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .always : .never))
-            .frame(height: 260)
         }
+        .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .always : .never))
+    }
+
+    private func albumImage(_ image: UIImage) -> some View {
+        Image(uiImage: image).resizable().scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
     }
 }
 #endif

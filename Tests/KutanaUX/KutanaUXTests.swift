@@ -59,6 +59,24 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertEqual(second.label, "Photo principale")
     }
 
+    func testListingReviewOpensAFullScreenAlbumAndReturnsToReview() {
+        let app = launch(["-kutanaMarket", "-kutanaPhotoFixture", "-kutanaPhotoReviewFixture"])
+        let compose = app.buttons["kutana-create-listing"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 8))
+        compose.tap()
+        let review = app.buttons["kutana-review-listing"]
+        for _ in 0..<3 where !review.isHittable { app.swipeUp() }
+        XCTAssertTrue(review.isHittable)
+        review.tap()
+        let album = app.buttons["kutana-open-photo-0"]
+        XCTAssertTrue(album.waitForExistence(timeout: 8))
+        album.tap()
+        let close = app.buttons["kutana-close-photo-album"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(album.waitForExistence(timeout: 5))
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]
