@@ -96,15 +96,25 @@ struct KutanaCloudSearch: Equatable, Sendable {
 
     var tokens: [String] {
         // Bound query size and keep the most specific words.
-        Array(Set(Self.words(from: text).map { String($0.prefix(24)) })
-            .sorted { $0.count == $1.count ? $0 < $1 : $0.count > $1.count }.prefix(5))
+        let unique: Set<String> = Set(Self.words(from: text).map { word in String(word.prefix(24)) })
+        let sorted = unique.sorted { left, right in
+            if left.count == right.count { return left < right }
+            return left.count > right.count
+        }
+        return Array(sorted.prefix(5))
     }
 
     static func prefixes(_ values: [String]) -> [String] {
-        Set(values.flatMap(words).flatMap { word in
-            let length = min(word.count, 24)
-            return (1...length).map { String(word.prefix($0)) }
-        }).sorted()
+        var unique = Set<String>()
+        for value in values {
+            let words = words(from: value)
+            for word in words {
+                let length = min(word.count, 24)
+                guard length > 0 else { continue }
+                for size in 1...length { unique.insert(String(word.prefix(size))) }
+            }
+        }
+        return unique.sorted()
     }
 
     func predicate(base: NSPredicate, filterKey: String) -> NSPredicate {
