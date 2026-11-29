@@ -120,6 +120,33 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/KUTANACloudQADerivedData" \
             CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/kutana-cloudqa.log" 2>&1 || { tail -160 "$RUNNER_TEMP/kutana-cloudqa.log"; exit 1; }
+      - name: Verify Apple-only distribution candidate without signing
+        if: github.ref_name == 'feature/kutana-apple-native'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/kutana-native-candidate"
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$out" \
+            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/kutana-native-candidate.log" 2>&1 || { tail -140 "$RUNNER_TEMP/kutana-native-candidate.log"; exit 1; }
+          python3 - "$out/Build/Products/Release-iphoneos/KUTANANative.app/Info.plist" <<'PYTEST'
+          import pathlib, plistlib, sys
+          plist = pathlib.Path(sys.argv[1])
+          with plist.open("rb") as file:
+              app = plistlib.load(file)
+          assert app["CFBundleIdentifier"] == "fr.yaroconsulting.kutana"
+          assert app["CFBundleDisplayName"] == "KUTANA"
+          assert "CFBundleURLTypes" not in app
+          binary = (plist.parent / app["CFBundleExecutable"]).read_bytes()
+          assert b"supabase.co" not in binary
+          assert b"KUTANA_SUPABASE_URL" not in binary
+          assert not any("supabase" in name.lower() for name in app)
+          with open("ci/KutanaNativeCandidate.entitlements", "rb") as file:
+              rights = plistlib.load(file)
+          assert rights["com.apple.developer.applesignin"] == ["Default"]
+          assert rights["com.apple.developer.icloud-container-identifiers"] == ["iCloud.fr.yaroconsulting.kutana"]
+          assert rights["com.apple.developer.icloud-container-environment"] == "Production"
+          PYTEST
       - name: Capture actual KUTANA simulator screens
         timeout-minutes: 8
         run: bash ci/kutana-visual-qa.sh

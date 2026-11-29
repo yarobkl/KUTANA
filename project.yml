@@ -18,8 +18,6 @@ settings:
     INFOPLIST_KEY_UILaunchScreen_Generation: YES
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     SUPPORTS_MACCATALYST: NO
-    INFOPLIST_KEY_KUTANA_SUPABASE_URL: "https://xwhjzftrzikgqweowtus.supabase.co"
-    INFOPLIST_KEY_KUTANA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x-MshIA-X2hZ1fJJdjvtFw_dt-05xAI"
 targets:
   KUTANA:
     type: application
@@ -57,11 +55,39 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CODE_SIGN_ENTITLEMENTS: iOS/KUTANA/KUTANA.entitlements
         DEVELOPMENT_TEAM: UK4UQCQ57G
+        INFOPLIST_KEY_KUTANA_SUPABASE_URL: "https://xwhjzftrzikgqweowtus.supabase.co"
+        INFOPLIST_KEY_KUTANA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x-MshIA-X2hZ1fJJdjvtFw_dt-05xAI"
       configs:
         CloudQA:
           CODE_SIGN_ENTITLEMENTS: ci/KutanaCloudQA.entitlements
           PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.cloudqa
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG KUTANA_CLOUD_QA"
+  KUTANANative:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS/KUTANA/App/KUTANAApp.swift
+      - path: iOS/KUTANA/Core/CloudKit
+      - path: iOS/KUTANA/Core/Domain
+      - path: iOS/KUTANA/Core/Theme.swift
+      - path: iOS/KUTANA/Resources
+    info:
+      path: ci/KutanaNativeCandidate-Info.plist
+      properties:
+        CFBundleDisplayName: KUTANA
+        CFBundleDevelopmentRegion: fr
+        CFBundleLocalizations: [fr]
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana
+        CODE_SIGN_ENTITLEMENTS: ci/KutanaNativeCandidate.entitlements
+        DEVELOPMENT_TEAM: UK4UQCQ57G
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) KUTANA_NATIVE_CANDIDATE"
   KUTANAUXTests:
     type: bundle.ui-testing
     platform: iOS
@@ -73,6 +99,16 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.uitests
 schemes:
+  KUTANA-Native-Candidate:
+    build:
+      targets:
+        KUTANANative: all
+    run:
+      config: Release
+    archive:
+      config: Release
+    management:
+      shared: true
   KUTANA-UX:
     build:
       targets:

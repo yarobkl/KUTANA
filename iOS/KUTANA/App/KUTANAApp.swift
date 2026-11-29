@@ -13,14 +13,14 @@ final class KutanaNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
 
 @main
 struct KUTANAApp: App {
-    #if !KUTANA_CLOUD_QA
+    #if !KUTANA_CLOUD_QA && !KUTANA_NATIVE_CANDIDATE
     @StateObject private var identity = KutanaSessionStore()
     @Environment(\.scenePhase) private var scenePhase
     #endif
     init() { UNUserNotificationCenter.current().delegate = KutanaNotificationPresenter.shared }
     var body: some Scene {
         WindowGroup {
-            #if KUTANA_CLOUD_QA
+            #if KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE
             KutanaCloudPreview()
             #elseif DEBUG
             if ProcessInfo.processInfo.arguments.contains("-kutanaNativePrototype") {
@@ -34,7 +34,7 @@ struct KUTANAApp: App {
         }
     }
 
-    #if !KUTANA_CLOUD_QA
+    #if !KUTANA_CLOUD_QA && !KUTANA_NATIVE_CANDIDATE
     private var currentApp: some View {
         WelcomeFlow()
             .environmentObject(identity)
