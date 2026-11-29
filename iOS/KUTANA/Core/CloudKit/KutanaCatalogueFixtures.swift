@@ -9,7 +9,7 @@ enum KutanaCatalogueFixtures {
         job(3, "Assistant communication", "Studio Mboté", "Brazzaville", "Stage")
     ]
     static let listings: [ListingRecord] = [
-        listing(11, "Vélo de ville", "Véhicules", "Brazzaville", 85000),
+        listing(11, "Réfrigérateur 250 L d’occasion", "Électroménager", "Brazzaville", 85000),
         listing(12, "Bureau en bois", "Meubles", "Pointe-Noire", 45000),
         listing(13, "Clavier sans fil", "Informatique", "Brazzaville", 22000)
     ]
@@ -26,7 +26,7 @@ enum KutanaCatalogueFixtures {
 
     private static func listing(_ index: UInt8, _ title: String, _ category: String, _ city: String, _ price: Int64) -> ListingRecord {
         ListingRecord(id: fixtureID(index), seller_id: fixtureID(91), category: category, title: title,
-                      description: "Annonce fictive créée pour vérifier la présentation sur iPhone.",
+                      description: "Bon état. À récupérer sur place, secteur Moungali. Mise en marche possible au retrait. Exemple fictif.",
                       city: city, price_xaf: price, status: "published", created_at: .now)
     }
 }

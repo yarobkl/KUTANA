@@ -11,21 +11,86 @@ actor KutanaCloudCatalogue {
         self.database = database
     }
 
-    func publishedJobs(limit: Int = 30) async throws -> [JobRecord] {
-        let query = CKQuery(recordType: "PublicJob", predicate: NSPredicate(format: "state == %@", "published"))
-        query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
-        let keys = ["ownerID", "title", "company", "city", "contract", "details", "state", "publishedAt"]
-        let page = try await database.records(matching: query, desiredKeys: keys, resultsLimit: min(max(limit, 1), 50))
-        return try page.matchResults.map { try KutanaCloudDecoding.job(try $0.1.get()) }
+    struct Page<Item: Sendable>: Sendable {
+        let items: [Item]
+        let cursor: CKQueryOperation.Cursor?
     }
 
-    func publishedListings(limit: Int = 30, now: Date = .now) async throws -> [ListingRecord] {
-        let query = CKQuery(recordType: "PublicListing",
-                            predicate: NSPredicate(format: "state == %@ AND expiresAt > %@", "published", now as NSDate))
-        query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
-        let keys = ["ownerID", "category", "title", "details", "city", "priceXAF", "state", "publishedAt", "expiresAt"]
-        let page = try await database.records(matching: query, desiredKeys: keys, resultsLimit: min(max(limit, 1), 50))
-        return try page.matchResults.map { try KutanaCloudDecoding.listing(try $0.1.get(), now: now) }
+    private static let jobKeys = ["ownerID", "title", "company", "city", "contract", "details", "state", "publishedAt"]
+    private static let listingKeys = ["ownerID", "category", "title", "details", "city", "priceXAF", "state", "publishedAt", "expiresAt"]
+
+    func publishedJobs(limit: Int = 30, cursor: CKQueryOperation.Cursor? = nil) async throws -> Page<JobRecord> {
+        let page: (matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)], queryCursor: CKQueryOperation.Cursor?)
+        if let cursor {
+            page = try await database.records(continuingMatchFrom: cursor, desiredKeys: Self.jobKeys,
+                                              resultsLimit: min(max(limit, 1), 50))
+        } else {
+            let query = CKQuery(recordType: "PublicJob", predicate: NSPredicate(format: "state == %@", "published"))
+            query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
+            page = try await database.records(matching: query, desiredKeys: Self.jobKeys, resultsLimit: min(max(limit, 1), 50))
+        }
+        return Page(items: try page.matchResults.compactMap {
+            let record = try $0.1.get()
+            return try? KutanaCloudDecoding.job(record)
+        }, cursor: page.queryCursor)
+    }
+
+    func publishedListings(limit: Int = 30, cursor: CKQueryOperation.Cursor? = nil,
+                           now: Date = .now) async throws -> Page<ListingRecord> {
+        let page: (matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)], queryCursor: CKQueryOperation.Cursor?)
+        if let cursor {
+            page = try await database.records(continuingMatchFrom: cursor, desiredKeys: Self.listingKeys,
+                                              resultsLimit: min(max(limit, 1), 50))
+        } else {
+            let query = CKQuery(recordType: "PublicListing",
+                                predicate: NSPredicate(format: "state == %@ AND expiresAt > %@", "published", now as NSDate))
+            query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
+            page = try await database.records(matching: query, desiredKeys: Self.listingKeys, resultsLimit: min(max(limit, 1), 50))
+        }
+        return Page(items: try page.matchResults.compactMap {
+            let record = try $0.1.get()
+            return try? KutanaCloudDecoding.listing(record, now: now)
+        }, cursor: page.queryCursor)
+    }
+
+    func bookmarkedJobs(_ ids: [UUID]) async throws -> [JobRecord] {
+        try await bookmarked(ids, keys: Self.jobKeys, decode: KutanaCloudDecoding.job)
+    }
+
+    func bookmarkedListings(_ ids: [UUID], now: Date = .now) async throws -> [ListingRecord] {
+        try await bookmarked(ids, keys: Self.listingKeys) { try KutanaCloudDecoding.listing($0, now: now) }
+    }
+
+    private func bookmarked<Item>(_ ids: [UUID], keys: [CKRecord.FieldKey], decode: (CKRecord) throws -> Item) async throws -> [Item] {
+        var items: [Item] = []
+        let recordIDs = ids.map { CKRecord.ID(recordName: $0.uuidString.lowercased()) }
+        for start in stride(from: 0, to: recordIDs.count, by: 50) {
+            let batch = Array(recordIDs[start..<min(start + 50, recordIDs.count)])
+            let records = try await database.records(for: batch, desiredKeys: keys)
+            for id in batch {
+                guard let result = records[id] else { continue }
+                do {
+                    let record = try result.get()
+                    if let value = try? decode(record) { items.append(value) }
+                } catch let error as CKError where error.code == .unknownItem {
+                    // Removed or inaccessible record: retain its local identifier for now.
+                }
+            }
+        }
+        return items
+    }
+}
+
+enum KutanaCatalogueResults {
+    static func merge<T: Identifiable>(_ current: [T], with extra: [T]) -> [T] {
+        var known = Set<T.ID>()
+        return (current + extra).filter { known.insert($0.id).inserted }
+    }
+
+    static func matches(_ query: String, values: [String]) -> Bool {
+        query.split(whereSeparator: { $0.isWhitespace }).allSatisfy { word in
+            values.contains { $0.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
     }
 }
 

@@ -125,6 +125,22 @@ import Foundation
         } catch KutanaPrivateInvitation.Rejection.invalidRecipient {}
         let invite = try await inviter.prepare(reviewedShare, confirmed: true)
         precondition(invite == mockURL)
+        let initialPage = (1...50).map { index in
+            JobRecord(id: UUID(), author_id: owner, title: "Offre \(index)", company: "Entreprise fictive",
+                      city: "Brazzaville", contract_type: "CDI", description: "Donnée fictive",
+                      status: "published", created_at: now)
+        }
+        let late = JobRecord(id: UUID(), author_id: owner, title: "Assistant logistique",
+                             company: "Service fictif", city: "Pointe-Noire", contract_type: "CDD",
+                             description: "Donnée fictive", status: "published", created_at: now)
+        let query = "logistique Pointe"
+        func visible(_ jobs: [JobRecord]) -> [UUID] {
+            jobs.filter { KutanaCatalogueResults.matches(query, values: [$0.title, $0.city]) }.map(\.id)
+        }
+        precondition(visible(initialPage).isEmpty)
+        let extended = KutanaCatalogueResults.merge(initialPage, with: [initialPage[4], late])
+        precondition(extended.count == 51 && visible(extended) == [late.id])
+        precondition(KutanaCatalogueResults.matches("refrigerateur occasion", values: ["Réfrigérateur d’occasion"]))
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
