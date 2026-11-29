@@ -63,6 +63,12 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.cloudqa
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG KUTANA_CLOUD_QA"
   KUTANANative:
+    attributes:
+      SystemCapabilities:
+        com.apple.iCloud:
+          enabled: 1
+        com.apple.SignInWithApple:
+          enabled: 1
     type: application
     platform: iOS
     sources:

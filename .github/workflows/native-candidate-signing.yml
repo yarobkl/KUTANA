@@ -80,6 +80,10 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/KUTANA.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_IDENTITY='-' \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
@@ -136,7 +140,10 @@ jobs:
               raise SystemExit('Distribution profile has expired.')
           if profile['Entitlements'].get('get-task-allow', False) or signed.get('get-task-allow', False):
               raise SystemExit('Development signing cannot be used for TestFlight.')
-          for label, rights in [('Signed app', signed), ('Provisioning profile', profile['Entitlements'])]:
+          profile_rights = profile['Entitlements']
+          for key in ('com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-services'):
+              print(f'Apple profile {key}: {profile_rights.get(key, "absent")}')
+          for label, rights in [('Signed app', signed), ('Provisioning profile', profile_rights)]:
               if rights.get('application-identifier') != expected:
                   raise SystemExit(f'{label}: unexpected application identifier; upload stopped.')
               if rights.get('com.apple.developer.applesignin') != ['Default']:
