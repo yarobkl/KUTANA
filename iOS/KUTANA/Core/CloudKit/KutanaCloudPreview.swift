@@ -23,6 +23,7 @@ struct KutanaCloudPreview: View {
     @State private var privateError: String?
     private struct NativePrivateSheet: Identifiable {
         enum Content {
+            case jobPublication(String)
             case application(JobRecord, String)
             case chat(UUID, CKRecord.ID)
             case invitation(KutanaNativeShareInbox.Invitation, CKRecord.ID, String)
@@ -217,6 +218,17 @@ struct KutanaCloudPreview: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     filterMenu("Type de contrat", selection: $contract, values: ["CDI", "CDD", "Stage", "Alternance"] + jobs.map(\.contract_type))
                 }
+                #if KUTANA_NATIVE_CANDIDATE
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        guard appleSession.state == .signedIn, let key = appleSession.profileKey else {
+                            tab = .account
+                            return
+                        }
+                        privateSheet = .init(content: .jobPublication(key))
+                    } label: { Label("Publier une offre", systemImage: "plus") }
+                }
+                #endif
             }
             .refreshable { await loadJobs() }
             .task(id: [jobSearch, contract ?? ""]) {
@@ -566,6 +578,8 @@ struct KutanaCloudPreview: View {
 
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
+        case .jobPublication(let key):
+            KutanaJobPublisherSheet(isCurrentSession: { signedIn(as: key) }, refresh: { await loadJobs() })
         case .application(let job, let key):
             KutanaApplicationSenderSheet(jobID: job.id, jobTitle: job.title, recruiterLabel: job.company,
                                         expectedProfileKey: key) { candidate in signedIn(as: candidate) }

@@ -3,7 +3,7 @@ name: KUTANA Native Candidate — signed preflight only
 on:
   push:
     branches: [feature/kutana-apple-native]
-    paths: ['.github/workflows/native-candidate-signing.yml', 'iOS/KUTANA/Core/CloudKit/KutanaNativeShareBridge.swift']
+    paths: ['.github/workflows/native-candidate-signing.yml', 'iOS/KUTANA/Core/CloudKit/KutanaNativeShareBridge.swift', 'iOS/KUTANA/Core/CloudKit/KutanaJobPublisherSheet.swift']
   workflow_dispatch:
 
 permissions:
