@@ -45,6 +45,7 @@ jobs:
             iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationWrite.swift \
             iOS/KUTANA/Core/CloudKit/KutanaContactPolicy.swift \
             iOS/KUTANA/Core/CloudKit/KutanaRecognition.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaFeaturedRotation.swift \
             Tests/cloud_catalogue_smoke.swift -o /tmp/kutana-cloud-catalogue
           /tmp/kutana-cloud-catalogue
       - name: Draft validation and RPC tests

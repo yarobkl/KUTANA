@@ -407,6 +407,24 @@ import UniformTypeIdentifiers
                                                        trustedReviews: [], now: now)
         precondition(employerScore.measurableApplications == 10 && employerScore.replyShare == 0.8)
         precondition(employerScore.badges == Set([.responsiveEmployer]))
+        let featuredSources = (0..<8).map { index in
+            KutanaFeaturedRotation.Candidate(listing: UUID(), seller: UUID(), isLive: true,
+                                              expiresAt: now.addingTimeInterval(10 * 86_400),
+                                              recognizedSeller: index < 4, eligibleForDiscovery: index >= 4,
+                                              relevanceRank: index)
+        }
+        let featured = KutanaFeaturedRotation.select(featuredSources, history: [], now: now)
+        precondition(featured.count == 5 && Set(featured.map(\.seller)).count == 5)
+        precondition(featured.filter { $0.reason == .discovery }.count == 2)
+        precondition(featured.filter { $0.reason == .recognition }.count == 2)
+        precondition(featured.allSatisfy { $0.endsAt.timeIntervalSince($0.startsAt) == 48 * 3600 })
+        let pulled = featured[0]
+        let remaining = featuredSources.filter { $0.listing != pulled.listing }
+        let during = KutanaFeaturedRotation.select(remaining, history: featured, now: now.addingTimeInterval(3600))
+        precondition(during.allSatisfy { $0.listing != pulled.listing })
+        let after = KutanaFeaturedRotation.select(featuredSources, history: featured, now: now.addingTimeInterval(3 * 86_400))
+        let priorFeaturedSellers = Set(featured.map(\.seller))
+        precondition(after.allSatisfy { !priorFeaturedSellers.contains($0.seller) })
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
