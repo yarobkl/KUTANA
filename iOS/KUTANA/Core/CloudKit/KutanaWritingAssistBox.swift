@@ -12,7 +12,7 @@ struct KutanaWritingAssistBox: View {
     let input: String
     let use: (String, String) -> Void
     @State private var busy = false
-    @State private var error = false
+    @State private var errorMessage: String?
     @State private var suggestion: Suggestion?
 
     private struct Suggestion: Identifiable {
@@ -36,9 +36,10 @@ struct KutanaWritingAssistBox: View {
                 .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).count < 12)
                 .accessibilityIdentifier("kutana-apple-writing-assist")
                 if busy { ProgressView("Préparation sur l’iPhone…") }
-                if error {
-                    Text("Suggestion indisponible. Tu peux continuer à écrire toi-même.")
+                if let errorMessage {
+                    Text(errorMessage)
                         .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("kutana-writing-assist-error")
                 }
             } footer: {
                 Text("Apple Intelligence, sur l’appareil. Relis la proposition avant de l’utiliser.")
@@ -79,7 +80,7 @@ struct KutanaWritingAssistBox: View {
         guard !busy, Self.supports(locale),
               let source = KutanaWritingPolicy.cleaned(input, maximum: 3_000) else { return }
         busy = true
-        error = false
+        errorMessage = nil
         defer { busy = false }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
@@ -99,28 +100,43 @@ struct KutanaWritingAssistBox: View {
                 guard !Task.isCancelled else { return }
                 let response = result.content
                 guard KutanaWritingPolicy.usesOnlyExistingNumbers(response, from: source) else {
-                    error = true
+                    errorMessage = "La suggestion modifie des chiffres. Réessaie ou conserve tes informations originales."
                     return
                 }
                 switch mode {
                 case .listing:
-                    let parts = response.split(separator: "\n", maxSplits: 1)
-                    guard parts.count == 2,
-                          let title = KutanaWritingPolicy.cleaned(String(parts[0]), maximum: 160),
-                          let details = KutanaWritingPolicy.cleaned(String(parts[1]), maximum: 1_000) else {
-                        error = true
+                    // Models may return a heading, bullets or a single paragraph.
+                    // Preserve the author's original title when no distinct heading is supplied.
+                    let lines = response.split(whereSeparator: \.isNewline)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    let sourceLines = source.split(separator: "\n", maxSplits: 1).map(String.init)
+                    let originalTitle = sourceLines.first ?? ""
+                    let rawTitle = lines.count > 1 ? lines[0] : originalTitle
+                    let rawDetails = lines.count > 1 ? lines.dropFirst().joined(separator: "\n") : response
+                    let titleText = rawTitle.replacingOccurrences(
+                        of: #"^(?:[#* ]*)?(?:Titre|Title)\s*[:\-]\s*"#,
+                        with: "", options: [.regularExpression, .caseInsensitive])
+                    let detailText = rawDetails.replacingOccurrences(
+                        of: #"^(?:[#* ]*)?(?:Description|Détails?)\s*[:\-]\s*"#,
+                        with: "", options: [.regularExpression, .caseInsensitive])
+                    guard let title = KutanaWritingPolicy.cleaned(titleText, maximum: 160),
+                          let details = KutanaWritingPolicy.cleaned(detailText, maximum: 1_000) else {
+                        errorMessage = "La suggestion est incomplète. Précise le titre et les détails, puis réessaie."
                         return
                     }
                     suggestion = Suggestion(title: title, body: details)
                 case .followUp:
                     guard let content = KutanaWritingPolicy.cleaned(response, maximum: 1_000) else {
-                        error = true
+                        errorMessage = "La relance produite est trop longue ou vide. Essaie avec des notes plus courtes."
                         return
                     }
                     suggestion = Suggestion(title: "", body: content)
                 }
             } catch {
-                if !Task.isCancelled { self.error = true }
+                if !Task.isCancelled {
+                    errorMessage = "Apple Intelligence n’a pas pu générer le texte. Vérifie sa disponibilité dans Réglages, puis réessaie."
+                }
             }
         }
         #endif
