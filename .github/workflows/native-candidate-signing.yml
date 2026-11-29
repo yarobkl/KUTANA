@@ -150,8 +150,15 @@ jobs:
                   raise SystemExit(f'{label}: missing Sign in with Apple entitlement; upload stopped.')
               if rights.get('com.apple.developer.icloud-container-identifiers') != ['iCloud.fr.yaroconsulting.kutana']:
                   raise SystemExit(f'{label}: missing exact KUTANA CloudKit container.')
-              if 'CloudKit' not in rights.get('com.apple.developer.icloud-services', []):
-                  raise SystemExit(f'{label}: missing CloudKit service.')
+              services = rights.get('com.apple.developer.icloud-services')
+              # Apple TN3125: wildcard authorizations belong only in the
+              # profile allowlist, never in the app's claimed entitlements.
+              requires_concrete = label == 'Signed app'
+              allows_cloudkit = (isinstance(services, list) and 'CloudKit' in services)
+              if not requires_concrete:
+                  allows_cloudkit = allows_cloudkit or services == '*'
+              if not allows_cloudkit or (requires_concrete and services != ['CloudKit']):
+                  raise SystemExit(f'{label}: CloudKit service unavailable or unexpected.')
               environments = rights.get('com.apple.developer.icloud-container-environment')
               valid = environments == 'Production' or (label == 'Provisioning profile' and isinstance(environments, list) and 'Production' in environments)
               if not valid:
