@@ -23,7 +23,9 @@ struct KUTANAApp: App {
     init() { UNUserNotificationCenter.current().delegate = KutanaNotificationPresenter.shared }
     var body: some Scene {
         WindowGroup {
-            #if KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE
+            #if KUTANA_NATIVE_CANDIDATE
+            KutanaNativeLaunch()
+            #elseif KUTANA_CLOUD_QA
             KutanaCloudPreview()
             #elseif DEBUG
             if ProcessInfo.processInfo.arguments.contains("-kutanaNativePrototype") {
