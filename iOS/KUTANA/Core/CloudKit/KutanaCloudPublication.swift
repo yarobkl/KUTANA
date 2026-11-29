@@ -5,7 +5,7 @@ import Foundation
 /// may cross the public boundary. It has no access to private data.
 actor KutanaCloudPublication {
     enum Draft: Sendable {
-        case listing(ListingDraftInput)
+        case listing(ListingDraftInput, photos: [KutanaListingPhotoDraft] = [])
         case job(JobDraftInput)
     }
 
@@ -68,9 +68,12 @@ actor KutanaCloudPublication {
         let creator = try await creatorID()
         let displayID = KutanaPublicRecordFactory.displayID(for: creator)
         let record: CKRecord
+        var directory: URL?
+        defer { KutanaCloudListingMedia.remove(directory) }
         switch review.draft {
-        case .listing(let input):
+        case .listing(let input, let photos):
             record = KutanaPublicRecordFactory.listing(input, id: review.id, displayID: displayID, publishedAt: now)
+            directory = try KutanaCloudListingMedia.prepare(photos, for: record)
         case .job(let input):
             record = KutanaPublicRecordFactory.job(input, id: review.id, displayID: displayID, publishedAt: now)
         }

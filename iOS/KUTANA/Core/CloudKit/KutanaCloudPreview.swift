@@ -150,7 +150,8 @@ struct KutanaCloudPreview: View {
                             NavigationLink(value: item.id) {
                                 row(title: item.title, subtitle: price(item.price_xaf),
                                     city: item.city, label: item.category,
-                                    icon: categorySymbol(item.category), isMarket: true)
+                                    icon: categorySymbol(item.category), isMarket: true,
+                                    coverID: item.photo_count.map { $0 > 0 } == true ? item.id : nil)
                             }
                         }
                     }
@@ -170,7 +171,8 @@ struct KutanaCloudPreview: View {
                     detail(title: item.title, subtitle: price(item.price_xaf),
                            label: item.category, city: item.city,
                            description: item.description, heading: "Description",
-                           symbol: categorySymbol(item.category), id: id, bookmarks: $savedListings)
+                           symbol: categorySymbol(item.category), id: id, bookmarks: $savedListings,
+                           hasPhotos: item.photo_count.map { $0 > 0 } == true)
                 } else {
                     ContentUnavailableView("Annonce indisponible", systemImage: "tag")
                 }
@@ -237,7 +239,8 @@ struct KutanaCloudPreview: View {
                         NavigationLink {
                             detail(title: item.title, subtitle: price(item.price_xaf),
                                    label: item.category, city: item.city, description: item.description,
-                                   heading: "Description", symbol: categorySymbol(item.category), id: item.id, bookmarks: $savedListings)
+                                   heading: "Description", symbol: categorySymbol(item.category), id: item.id,
+                                   bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true)
                         } label: { Label(item.title, systemImage: "tag") }
                     }
                     if bookmarkLoadError {
@@ -309,13 +312,9 @@ struct KutanaCloudPreview: View {
     }
 
     private func row(title: String, subtitle: String, city: String, label: String,
-                     icon: String, isMarket: Bool = false) -> some View {
+                     icon: String, isMarket: Bool = false, coverID: UUID? = nil) -> some View {
         HStack(alignment: .center, spacing: 13) {
-            Image(systemName: icon)
-                .font(isMarket ? .title3.weight(.medium) : .body.weight(.medium))
-                .foregroundStyle(isMarket ? Color.primary : Color.secondary)
-                .frame(width: isMarket ? 54 : 38, height: isMarket ? 54 : 38)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: isMarket ? 14 : 10))
+            KutanaListingCover(catalogue: catalogue, id: coverID, icon: icon, market: isMarket)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
@@ -329,9 +328,13 @@ struct KutanaCloudPreview: View {
 
     private func detail(title: String, subtitle: String, label: String, city: String,
                         description: String, heading: String, symbol: String,
-                        id: UUID, bookmarks: Binding<String>) -> some View {
+                        id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false) -> some View {
         let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
         return List {
+            if hasPhotos, let catalogue {
+                KutanaPublishedListingGallery(catalogue: catalogue, id: id)
+                    .listRowInsets(.init())
+            }
             VStack(alignment: .leading, spacing: 9) {
                 Image(systemName: symbol)
                     .font(.title2.weight(.medium))

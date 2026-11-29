@@ -43,6 +43,7 @@ struct ListingRecord: Identifiable, Codable, Sendable {
     let created_at: Date
     var listing_images: [ListingImageLink]? = nil
     var expires_at: Date? = nil
+    var photo_count: Int? = nil
 }
 
 

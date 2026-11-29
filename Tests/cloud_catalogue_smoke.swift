@@ -186,6 +186,15 @@ import UniformTypeIdentifiers
             _ = try KutanaListingPhotoDraft(data: Data("invalid".utf8))
             fatalError("Must reject invalid photo data")
         } catch KutanaListingPhotoDraft.PhotoError.unsupported {}
+        let mediaDirectory = try KutanaCloudListingMedia.prepare([photo], for: publicListing)
+        precondition(mediaDirectory != nil)
+        precondition((publicListing[KutanaCloudListingMedia.countKey] as? Int) == 1)
+        let coverBytes = try KutanaCloudListingMedia.read(publicListing[KutanaCloudListingMedia.coverKey] as? CKAsset,
+                                                          maximumBytes: 180_000)
+        let galleryBytes = try KutanaCloudListingMedia.read(publicListing["photo1"] as? CKAsset, maximumBytes: 1_500_000)
+        precondition(coverBytes == photo.thumbnail && galleryBytes == photo.jpeg)
+        KutanaCloudListingMedia.remove(mediaDirectory)
+        if let mediaDirectory { precondition(!FileManager.default.fileExists(atPath: mediaDirectory.path)) }
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

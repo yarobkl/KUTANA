@@ -17,7 +17,7 @@ actor KutanaCloudCatalogue {
     }
 
     private static let jobKeys = ["ownerID", "title", "company", "city", "contract", "details", "state", "publishedAt"]
-    private static let listingKeys = ["ownerID", "category", "title", "details", "city", "priceXAF", "state", "publishedAt", "expiresAt"]
+    private static let listingKeys = ["ownerID", "category", "title", "details", "city", "priceXAF", "state", "publishedAt", "expiresAt", KutanaCloudListingMedia.countKey]
 
     func publishedJobs(limit: Int = 30, cursor: CKQueryOperation.Cursor? = nil, search: KutanaCloudSearch = .init()) async throws -> Page<JobRecord> {
         let page: (matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)], queryCursor: CKQueryOperation.Cursor?)
@@ -52,6 +52,34 @@ actor KutanaCloudCatalogue {
             let record = try $0.1.get()
             return try? KutanaCloudDecoding.listing(record, now: now)
         }, cursor: page.queryCursor)
+    }
+
+    /// Gallery bytes are fetched on the detail screen only, for currently public listings.
+    func listingGallery(id: UUID, now: Date = .now) async throws -> [Data] {
+        let key = CKRecord.ID(recordName: id.uuidString.lowercased())
+        let publicKeys = ["state", "expiresAt", KutanaCloudListingMedia.countKey]
+        let metadata = try await database.records(for: [key], desiredKeys: publicKeys)
+        guard let record = try metadata[key]?.get(), isVisibleListing(record, now: now),
+              let count = record[KutanaCloudListingMedia.countKey] as? Int,
+              (1...KutanaCloudListingMedia.imageKeys.count).contains(count) else { return [] }
+        let imageKeys = Array(KutanaCloudListingMedia.imageKeys.prefix(count))
+        let metadataWithImages = try await database.records(for: [key], desiredKeys: publicKeys + imageKeys)
+        guard let withImages = try metadataWithImages[key]?.get(), isVisibleListing(withImages, now: now) else { return [] }
+        return try imageKeys.compactMap { key in
+            try KutanaCloudListingMedia.read(withImages[key] as? CKAsset, maximumBytes: 1_500_000)
+        }
+    }
+
+    func listingCover(id: UUID, now: Date = .now) async throws -> Data? {
+        let key = CKRecord.ID(recordName: id.uuidString.lowercased())
+        let records = try await database.records(for: [key], desiredKeys: ["state", "expiresAt", KutanaCloudListingMedia.coverKey])
+        guard let record = try records[key]?.get(), isVisibleListing(record, now: now) else { return nil }
+        return try KutanaCloudListingMedia.read(record[KutanaCloudListingMedia.coverKey] as? CKAsset, maximumBytes: 180_000)
+    }
+
+    private func isVisibleListing(_ record: CKRecord, now: Date) -> Bool {
+        record.recordType == "PublicListing" && (record["state"] as? String) == "published"
+            && ((record["expiresAt"] as? Date).map { $0 > now } ?? false)
     }
 
     func bookmarkedJobs(_ ids: [UUID]) async throws -> [JobRecord] {
@@ -181,6 +209,6 @@ enum KutanaCloudDecoding {
                              category: try string(record, "category"), title: try string(record, "title"),
                              description: try string(record, "details"), city: try string(record, "city"),
                              price_xaf: price, status: "published", created_at: try date(record, "publishedAt"),
-                             expires_at: expires)
+                             expires_at: expires, photo_count: record[KutanaCloudListingMedia.countKey] as? Int)
     }
 }
