@@ -1,0 +1,16 @@
+# KUTANA: migration vers des services Apple uniquement
+
+La branche est un chantier de migration, pas une version distribuable. Le catalogue CloudKit en lecture constitue le premier lot. Pour le vérifier sur une installation de développement signée avec le conteneur KUTANA, lancer l’argument `-kutanaNativePrototype` en Debug. Aucun chemin Release ne sélectionne cette vue. Ne pas fusionner la bascule avant la recette complète. Les systèmes historiques ne sont ni réactivés ni supprimés.
+
+## Frontières de données
+
+- **Catalogue public CloudKit** : uniquement les offres/annonces publiées, identifiant opaque, prix, lieu, texte destiné à la publication et photos de l'annonce. Exiger une connexion iCloud pour publier. Prévoir les index CloudKit pour `state` (queryable), `expiresAt` (queryable) et `publishedAt` (sortable). Les profils privés, favoris, brouillons, CV, messages, e-mails et identifiants du fournisseur n'y entrent jamais. Valider la visibilité et les droits directement depuis deux comptes et un appareil sans iCloud ; filtrer côté client **n'est pas** une permission.
+- **Espace privé** : favoris, brouillons et réglages dans la base privée. Partager une conversation ou une candidature uniquement avec les comptes iCloud identifiés, via une invitation dédiée, sans lien public. Ne pas importer d'anciens messages ou CV tant que les comptes et les droits n'ont pas été raccordés et vérifiés. Ne pas inclure dans une même zone partagée des dossiers ayant des destinataires différents.
+- **Identité** : le compte iCloud est celui qui autorise l'accès CloudKit. Sign in with Apple ne doit ni masquer l'absence de ce compte ni servir de raccourci pour attribuer les données d'un ancien compte. Le parcours cible ne conserve pas Google ou le mot de passe Supabase.
+
+## Conditions avant une bascule
+
+1. Créer un conteneur distinct pour KUTANA, définir les types/roles et vérifier le développement ; préparer ensuite le schéma destiné à TestFlight. Ne pas pointer vers les conteneurs d'une autre app.
+2. Obtenir une sauvegarde autorisée de la source existante, fichiers compris. Le projet historique est inactif ; sans export ou sauvegarde récupérable, aucune affirmation de migration ou de conservation complète. Ne pas remplacer les données historiques par du contenu de démonstration.
+3. Valider la correspondance d'identité, migrer les publications et les photos avec inventaire et contrôles d'intégrité, puis les éléments privés avec validation à deux comptes. Ne pas mettre de CV, de messages, de fichiers de migration ou de clés dans GitHub.
+4. Vérifier lecture sans compte, écriture iCloud, droits de modification, expiration, candidature et messagerie, notifications, et migration/reprise sur erreur. Prévoir une bascule réversible et conserver la source non modifiée jusqu'à validation. Aucun envoi App Store dans ce chantier.

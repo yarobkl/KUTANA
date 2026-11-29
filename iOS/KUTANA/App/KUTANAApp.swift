@@ -18,11 +18,23 @@ struct KUTANAApp: App {
     init() { UNUserNotificationCenter.current().delegate = KutanaNotificationPresenter.shared }
     var body: some Scene {
         WindowGroup {
-            WelcomeFlow()
-                .environmentObject(identity)
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await identity.restore() } }
-                }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-kutanaNativePrototype") {
+                KutanaCloudPreview()
+            } else {
+                currentApp
+            }
+            #else
+            currentApp
+            #endif
         }
+    }
+
+    private var currentApp: some View {
+        WelcomeFlow()
+            .environmentObject(identity)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await identity.restore() } }
+            }
     }
 }
