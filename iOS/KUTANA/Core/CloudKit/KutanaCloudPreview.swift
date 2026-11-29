@@ -69,7 +69,9 @@ struct KutanaCloudPreview: View {
         if arguments.contains("-kutanaVisualQA") {
             catalogue = nil
             identity = nil
-            if arguments.contains("-kutanaFavorites") {
+            if arguments.contains("-kutanaAccount") {
+                _tab = State(initialValue: .account)
+            } else if arguments.contains("-kutanaFavorites") {
                 _tab = State(initialValue: .favorites)
             } else {
                 _tab = State(initialValue: arguments.contains("-kutanaMarket") ? .market : .jobs)

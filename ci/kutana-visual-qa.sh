@@ -32,3 +32,4 @@ capture 02-annonces-clair light -kutanaMarket
 capture 03-emploi-sombre dark
 capture 04-fiche-emploi light -kutanaDetail
 capture 05-fiche-annonce dark -kutanaMarket -kutanaDetail
+capture 06-compte-connexion-apple light -kutanaAccount
