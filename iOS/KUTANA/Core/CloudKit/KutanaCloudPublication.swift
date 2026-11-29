@@ -13,9 +13,9 @@ actor KutanaCloudPublication {
         let draft: Draft
         fileprivate let id: UUID
 
-        init(_ draft: Draft) {
+        init(_ draft: Draft, id: UUID = UUID()) {
             self.draft = draft
-            self.id = UUID()
+            self.id = id
         }
     }
 
@@ -40,8 +40,8 @@ actor KutanaCloudPublication {
         self.createRecord = createRecord
     }
 
-    /// Hold disconnected from Release until development and distribution tests
-    /// prove the CloudKit role assignments with two independent iCloud accounts.
+    /// This transport relies on server-side role assignments; a release still
+    /// requires verification that only the verified creator can edit or delete.
     static func live(container: CKContainer) -> KutanaCloudPublication {
         KutanaCloudPublication(
             accountStatus: { try await container.accountStatus() },

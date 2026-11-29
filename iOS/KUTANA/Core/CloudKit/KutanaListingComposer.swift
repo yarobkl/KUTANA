@@ -3,7 +3,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Composition is read-only unless an isolated QA submission route is supplied.
+/// Composition remains read-only unless an authenticated submission route is supplied.
 struct KutanaListingComposer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -16,8 +16,8 @@ struct KutanaListingComposer: View {
     @State private var processing = false
     @State private var error: String?
     @State private var review: KutanaListingReviewSnapshot?
-    let submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)?
-    init(submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)? = nil) { self.submitForQA = submitForQA }
+    let submission: KutanaListingSubmission?
+    init(submission: KutanaListingSubmission? = nil) { self.submission = submission }
     private let categories = ["Téléphones", "Informatique", "Électroménager", "Meubles", "Véhicules",
                               "Mode", "Maison", "Matériel professionnel", "Autres"]
 
@@ -94,7 +94,7 @@ struct KutanaListingComposer: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer", action: { dismiss() }) }
             }
             .sheet(item: $review) { snapshot in
-                KutanaListingReviewSheet(snapshot: snapshot, submitForQA: submitForQA)
+                KutanaListingReviewSheet(snapshot: snapshot, submission: submission)
             }
             .task { await loadVisualQAFixturesIfRequested() }
             .onChange(of: picked) { _, selection in
@@ -171,13 +171,18 @@ struct KutanaListingReviewSnapshot: Identifiable, Sendable {
     let photos: [KutanaListingPhotoDraft]
 }
 
+struct KutanaListingSubmission {
+    let isTest: Bool
+    let send: @MainActor (KutanaListingReviewSnapshot) async throws -> Void
+}
+
 struct KutanaListingReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let snapshot: KutanaListingReviewSnapshot
-    let submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)?
-    init(snapshot: KutanaListingReviewSnapshot, submitForQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)? = nil) {
+    let submission: KutanaListingSubmission?
+    init(snapshot: KutanaListingReviewSnapshot, submission: KutanaListingSubmission? = nil) {
         self.snapshot = snapshot
-        self.submitForQA = submitForQA
+        self.submission = submission
     }
     @State private var confirm = false
     @State private var state = Submission.idle
@@ -202,20 +207,24 @@ struct KutanaListingReviewSheet: View {
                     }
                 }
                 Section {
-                    if submitForQA != nil {
+                    if let submission {
                         switch state {
                         case .idle:
-                            Button("Tester la publication") { confirm = true }
+                            Button(submission.isTest ? "Tester la publication" : "Publier l’annonce") { confirm = true }
                         case .submitting:
                             ProgressView("Vérification de la publication…")
                         case .confirmed:
-                            Label("Publication de test confirmée", systemImage: "checkmark.circle")
+                            Label(submission.isTest ? "Publication de test confirmée" : "Annonce publiée", systemImage: "checkmark.circle")
                         case .uncertain:
                             Text("Publication non confirmée. Vérifie les annonces avant de réessayer.")
                         }
-                        Text("Recette uniquement. N’utilise ni annonce réelle ni photo personnelle.").font(.footnote)
+                        if submission.isTest {
+                            Text("Recette uniquement. N’utilise ni annonce réelle ni photo personnelle.").font(.footnote)
+                        } else {
+                            Text("Le texte et les photos de ton annonce seront publics. Ne joins pas de document personnel.").font(.footnote)
+                        }
                     } else {
-                        Text("Aperçu de développement. Rien n’a été publié.").font(.footnote)
+                        Text("Aperçu uniquement. Connecte-toi avec Apple pour publier.").font(.footnote)
                     }
                 }
             }
@@ -228,13 +237,13 @@ struct KutanaListingReviewSheet: View {
                         .disabled(state == .submitting)
                 }
             }
-            .confirmationDialog("Confirmer la publication de test", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Confirmer le test") {
-                    guard state == .idle, let submitForQA else { return }
+            .confirmationDialog(submission?.isTest == true ? "Confirmer la publication de test" : "Rendre cette annonce publique ?", isPresented: $confirm, titleVisibility: .visible) {
+                Button(submission?.isTest == true ? "Confirmer le test" : "Confirmer la publication") {
+                    guard state == .idle, let submission else { return }
                     state = .submitting
                     Task { @MainActor in
                         do {
-                            try await submitForQA(snapshot)
+                            try await submission.send(snapshot)
                             state = .confirmed
                         } catch {
                             state = .uncertain

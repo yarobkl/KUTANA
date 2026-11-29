@@ -84,22 +84,29 @@ struct KutanaCloudPreview: View {
         _tab = State(initialValue: .jobs)
     }
 
-    private var listingPublicationQA: (@MainActor (KutanaListingReviewSnapshot) async throws -> Void)? {
-        #if KUTANA_CLOUD_QA && !targetEnvironment(simulator)
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-kutanaDevelopmentPublication"), appleSession.state == .signedIn {
-            return { snapshot in
-                guard appleSession.state == .signedIn, snapshot.input.p_title.hasPrefix("[QA KUTANA]") else {
-                    throw KutanaCloudPublication.Rejection.notConfirmed
-                }
-                let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
-                let review = KutanaCloudPublication.Review(.listing(snapshot.input, photos: snapshot.photos))
-                try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true)
-                await loadListings()
-            }
+    private var listingPublication: KutanaListingSubmission? {
+        guard appleSession.state == .signedIn, let profileKey = appleSession.profileKey else { return nil }
+        #if KUTANA_NATIVE_CANDIDATE
+        return makeListingSubmission(profileKey: profileKey, isTest: false)
+        #elseif KUTANA_CLOUD_QA && !targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-kutanaDevelopmentPublication") {
+            return makeListingSubmission(profileKey: profileKey, isTest: true)
         }
         #endif
         return nil
+    }
+
+    private func makeListingSubmission(profileKey: String, isTest: Bool) -> KutanaListingSubmission {
+        KutanaListingSubmission(isTest: isTest) { snapshot in
+            guard appleSession.state == .signedIn, appleSession.profileKey == profileKey,
+                  !isTest || snapshot.input.p_title.hasPrefix("[QA KUTANA]") else {
+                throw KutanaCloudPublication.Rejection.notConfirmed
+            }
+            let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
+            let review = KutanaCloudPublication.Review(.listing(snapshot.input, photos: snapshot.photos), id: snapshot.id)
+            try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true)
+            await loadListings()
+        }
     }
 
     private var jobSearchScope: KutanaCloudSearch { .init(text: jobSearch, filter: contract) }
@@ -245,7 +252,7 @@ struct KutanaCloudPreview: View {
                         .accessibilityIdentifier("kutana-create-listing")
                 }
             }
-            .sheet(isPresented: $showListingComposer) { KutanaListingComposer(submitForQA: listingPublicationQA) }
+            .sheet(isPresented: $showListingComposer) { KutanaListingComposer(submission: listingPublication) }
             .refreshable { await loadListings() }
             .task(id: [marketSearch, category ?? ""]) {
                 if catalogue == nil {

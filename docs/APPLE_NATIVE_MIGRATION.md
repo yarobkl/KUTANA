@@ -120,3 +120,8 @@ The listing review now has explicit test confirmation only on signed CloudQA Dev
 Une bêta interne est le support des essais physiques : les essais sur iPhone et la migration de l’ancien catalogue peuvent suivre l’envoi interne. Avant l’envoi, les parcours essentiels doivent toutefois être réellement branchés et vérifiables (pas de simulation ni de boutons sans transport) et les limites indiquées. Ne pas confondre une archive signée avec cet état. Toujours préserver les anciennes données, ne pas réactiver la source et ne pas soumettre à la revue publique.
 
 Le destinataire de la prise de contact ou de la candidature doit être résolu en relisant l’annonce active ou l’offre publiée dans CloudKit et en vérifiant son ID, son type et son créateur système. Ni l’ownerID public ni une adresse saisie ne constituent une autorisation. Cette résolution ne crée aucun partage, message ou CV. Le branchement du transport, de l’acceptation des invitations et de la liste de réception reste nécessaire.
+
+
+### Publication de l’annonce dans le candidat natif
+
+Le candidat iPhone Apple-only relie le formulaire, les photos nettoyées et l’aperçu à une écriture réelle uniquement sur confirmation de la mise en ligne. La session doit rester la même entre ouverture et confirmation. CloudKit contrôle l’identité du créateur et la création sans écrasement. L’identifiant de l’aperçu est réutilisé pour sa publication ; aucun succès sans réponse confirmée. Les écrans précisent que l’annonce et ses photos sont publiques. Le chemin de recette est toujours distinct. Aucun upload tant que le schéma CloudKit Production, les droits et les autres parcours essentiels ne sont pas prêts.
