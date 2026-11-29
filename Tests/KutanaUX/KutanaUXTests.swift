@@ -1,0 +1,49 @@
+import XCTest
+
+final class KutanaUXTests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    private func launch(_ flags: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-kutanaVisualQA"] + flags
+        app.launch()
+        return app
+    }
+
+    func testContractFilterPersistsAfterOpeningAndClosingOffer() {
+        let app = launch()
+        let filter = app.buttons["kutana-filter-CDD"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        filter.tap()
+        let rows = app.descendants(matching: .any)
+        let logistics = rows["kutana-job-00000000-0000-4000-8000-000000000002"].firstMatch
+        let clientele = rows["kutana-job-00000000-0000-4000-8000-000000000001"].firstMatch
+        XCTAssertTrue(logistics.waitForExistence(timeout: 5))
+        XCTAssertFalse(clientele.exists)
+        logistics.tap()
+        XCTAssertTrue(app.buttons["kutana-save-favorite"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Assistant logistique"].exists)
+        XCTAssertFalse(clientele.exists)
+    }
+
+    func testSavingThenRemovingListingSurvivesRelaunch() {
+        let app = launch(["-kutanaMarket", "-kutanaDetail"])
+        let bookmark = app.buttons["kutana-save-favorite"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 8))
+        if bookmark.label == "Favori enregistré" { bookmark.tap() }
+        XCTAssertEqual(bookmark.label, "Enregistrer en favori")
+        bookmark.tap()
+        XCTAssertEqual(bookmark.label, "Favori enregistré")
+        app.terminate()
+        app.launchArguments = ["-kutanaVisualQA", "-kutanaMarket", "-kutanaDetail"]
+        app.launch()
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 8))
+        XCTAssertEqual(bookmark.label, "Favori enregistré")
+        bookmark.tap()
+        XCTAssertEqual(bookmark.label, "Enregistrer en favori")
+    }
+}

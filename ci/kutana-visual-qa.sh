@@ -12,6 +12,7 @@ for runtime, devices in sorted(runtimes.items(), reverse=True):
         break
 ')"
 test -n "$device"
+printf "KUTANA_QA_SIMULATOR=%s\n" "$device" >> "$GITHUB_ENV"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100 || true
 xcrun simctl install "$device" "$app"

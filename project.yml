@@ -62,7 +62,27 @@ targets:
           CODE_SIGN_ENTITLEMENTS: ci/KutanaCloudQA.entitlements
           PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.cloudqa
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG KUTANA_CLOUD_QA"
+  KUTANAUXTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/KutanaUX]
+    dependencies:
+      - target: KUTANA
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.uitests
 schemes:
+  KUTANA-UX:
+    build:
+      targets:
+        KUTANA: [test]
+        KUTANAUXTests: [test]
+    test:
+      config: CloudQA
+      targets: [KUTANAUXTests]
+    management:
+      shared: true
   KUTANA:
     build:
       targets:

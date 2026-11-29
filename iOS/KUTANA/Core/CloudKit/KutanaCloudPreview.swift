@@ -82,6 +82,7 @@ struct KutanaCloudPreview: View {
                                 row(title: job.title, subtitle: job.company,
                                     city: job.city, label: job.contract_type, icon: "briefcase")
                             }
+                            .accessibilityIdentifier("kutana-job-\(job.id.uuidString)")
                         }
                     }
                 } else {
@@ -258,6 +259,7 @@ struct KutanaCloudPreview: View {
                         .buttonBorderShape(.capsule)
                         .tint(selected ? Color.accentColor : Color.primary)
                         .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("kutana-filter-\(value)")
                     }
                 }
             }
@@ -336,6 +338,7 @@ struct KutanaCloudPreview: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .sensoryFeedback(.selection, trigger: bookmarked)
+            .accessibilityIdentifier("kutana-save-favorite")
             .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Garde cette fiche sur cet iPhone")
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
