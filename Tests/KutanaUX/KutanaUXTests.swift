@@ -88,14 +88,19 @@ final class KutanaUXTests: XCTestCase {
         app.launchArguments = ["-kutanaVisualQA", "-kutanaFavorites"]
         app.launch()
         XCTAssertTrue(app.navigationBars["Favoris"].waitForExistence(timeout: 5))
-        let saved = app.staticTexts["Chargé de clientèle"]
+        let saved = app.buttons["kutana-favorite-item-00000000-0000-4000-8000-000000000001"]
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         saved.tap()
         let detailBookmark = app.buttons["kutana-save-favorite"]
         XCTAssertTrue(detailBookmark.waitForExistence(timeout: 5))
         XCTAssertEqual(detailBookmark.label, "Favori enregistré")
         detailBookmark.tap()
-        XCTAssertEqual(detailBookmark.label, "Enregistrer en favori")
+        let unsaved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Enregistrer en favori"),
+                                                object: detailBookmark)
+        XCTAssertEqual(XCTWaiter.wait(for: [unsaved], timeout: 5), .completed)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Favoris"].waitForExistence(timeout: 5))
+        XCTAssertFalse(saved.exists)
     }
 
     func testSavingThenRemovingListingSurvivesRelaunch() {

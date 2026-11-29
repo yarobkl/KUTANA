@@ -24,6 +24,19 @@ struct KutanaCloudPreview: View {
     @State private var category: String?
     @State private var jobPath: [UUID] = []
     @State private var marketPath: [UUID] = []
+    @State private var favoriteDetail: FavoriteDestination?
+    private enum FavoriteDestination: Hashable {
+        case job(JobRecord), listing(ListingRecord)
+
+        private var key: String {
+            switch self {
+            case .job(let record): "job:" + record.id.uuidString
+            case .listing(let record): "listing:" + record.id.uuidString
+            }
+        }
+        static func == (left: Self, right: Self) -> Bool { left.key == right.key }
+        func hash(into hasher: inout Hasher) { hasher.combine(key) }
+    }
     @AppStorage("kutana.cloud.books.jobs.v1") private var savedJobs = ""
     @AppStorage("kutana.cloud.books.listings.v1") private var savedListings = ""
     @State private var jobCursor: CKQueryOperation.Cursor?
@@ -73,7 +86,7 @@ struct KutanaCloudPreview: View {
         TabView(selection: $tab) {
             jobsTab.tabItem { Label("Emploi", systemImage: "briefcase") }.tag(Tab.jobs)
             marketTab.tabItem { Label("Annonces", systemImage: "tag") }.tag(Tab.market)
-            favoritesTab.tabItem { Label("Favoris", systemImage: "bookmark") }.tag(Tab.favorites)
+            favoritesTab.tabItem { Label("Favoris", systemImage: "heart") }.tag(Tab.favorites)
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
         .sheet(item: $reportSheet) { item in KutanaReportSheet(subject: item.subject) }
@@ -268,19 +281,17 @@ struct KutanaCloudPreview: View {
                         Text("Aucun favori enregistré.").foregroundStyle(.secondary)
                     }
                     ForEach(visibleJobs) { job in
-                        NavigationLink {
-                            detail(title: job.title, subtitle: job.company,
-                                   label: job.contract_type, city: job.city, description: job.description,
-                                   heading: "L’offre", symbol: "briefcase.fill", id: job.id, bookmarks: $savedJobs)
-                        } label: { Label(job.title, systemImage: "briefcase") }
+                        Button { favoriteDetail = .job(job) } label: {
+                            favoriteRow(job.title, icon: "briefcase")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("kutana-favorite-item-\(job.id.uuidString)")
                     }
                     ForEach(visibleListings) { item in
-                        NavigationLink {
-                            detail(title: item.title, subtitle: price(item.price_xaf),
-                                   label: item.category, city: item.city, description: item.description,
-                                   heading: "Description", symbol: categorySymbol(item.category), id: item.id,
-                                   bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true)
-                        } label: { Label(item.title, systemImage: "tag") }
+                        Button { favoriteDetail = .listing(item) } label: {
+                            favoriteRow(item.title, icon: "tag")
+                        }
+                        .buttonStyle(.plain)
                     }
                     if bookmarkLoadError {
                         Text("Impossible de rafraîchir les favoris pour le moment.")
@@ -296,9 +307,31 @@ struct KutanaCloudPreview: View {
                 }
             }
             .navigationTitle("Favoris")
+            .navigationDestination(item: $favoriteDetail) { destination in
+                switch destination {
+                case .job(let job):
+                    detail(title: job.title, subtitle: job.company, label: job.contract_type, city: job.city,
+                           description: job.description, heading: "L’offre", symbol: "briefcase.fill",
+                           id: job.id, bookmarks: $savedJobs)
+                case .listing(let item):
+                    detail(title: item.title, subtitle: price(item.price_xaf), label: item.category, city: item.city,
+                           description: item.description, heading: "Description", symbol: categorySymbol(item.category),
+                           id: item.id, bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true)
+                }
+            }
             .refreshable { await reloadBookmarks() }
             .task(id: [savedJobs, savedListings]) { await reloadBookmarks() }
         }
+    }
+
+    private func favoriteRow(_ title: String, icon: String) -> some View {
+        HStack {
+            Label(title, systemImage: icon)
+            Spacer()
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary).accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
     }
 
     private func bookmarkControl(id: UUID, bookmarks: Binding<String>, title: String) -> some View {
