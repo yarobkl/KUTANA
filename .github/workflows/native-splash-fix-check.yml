@@ -3,6 +3,8 @@ on:
   push:
     branches: [fix/native-splash-writing-20261129]
     paths:
+      - 'project.yml'
+      - 'iOS/KUTANA/Resources/Assets.xcassets/KutanaLaunchBackground.colorset/**'
       - 'iOS/KUTANA/App/KUTANAApp.swift'
       - 'iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift'
       - 'iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift'
@@ -60,6 +62,7 @@ jobs:
           open -a Simulator --args -CurrentDeviceUDID "$device"
           app="$RUNNER_TEMP/kutana-motion-sim/Build/Products/Release-iphonesimulator/KUTANANative.app"
           test -d "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UILaunchScreen:UIColorName' "$app/Info.plist")" = 'KutanaLaunchBackground'
           xcrun simctl install "$device" "$app"
           xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
           output="$RUNNER_TEMP/kutana-motion-proof"
