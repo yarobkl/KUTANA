@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || KUTANA_NATIVE_CANDIDATE
 import SwiftUI
 
 /// The K motif is drawn once as native vectors, so it stays crisp on each

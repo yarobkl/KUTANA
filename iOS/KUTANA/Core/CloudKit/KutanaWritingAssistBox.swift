@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || KUTANA_NATIVE_CANDIDATE
 import Foundation
 #if canImport(FoundationModels)
 import FoundationModels

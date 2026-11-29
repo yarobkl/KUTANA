@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || KUTANA_NATIVE_CANDIDATE
 import SwiftUI
 
 /// Simulated user flow. It never submits a real message, starts a share or

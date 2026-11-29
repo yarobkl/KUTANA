@@ -69,6 +69,7 @@ targets:
       - path: iOS/KUTANA/App/KUTANAApp.swift
       - path: iOS/KUTANA/Core/CloudKit
       - path: iOS/KUTANA/Core/Domain
+      - path: iOS/KUTANA/Core/Storage/SecureTokenStore.swift
       - path: iOS/KUTANA/Core/Theme.swift
       - path: iOS/KUTANA/Resources
     info:
