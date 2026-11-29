@@ -195,6 +195,24 @@ import UniformTypeIdentifiers
         precondition(coverBytes == photo.thumbnail && galleryBytes == photo.jpeg)
         KutanaCloudListingMedia.remove(mediaDirectory)
         if let mediaDirectory { precondition(!FileManager.default.fileExists(atPath: mediaDirectory.path)) }
+        let reviewedMedia = KutanaCloudPublication.Review(.listing(sampleDraft, photos: [photo]))
+        let publishingMedia = KutanaCloudPublication(
+            accountStatus: { .available },
+            creatorID: { appleOpaqueID },
+            createRecord: { record in
+                let cover = try KutanaCloudListingMedia.read(record[KutanaCloudListingMedia.coverKey] as? CKAsset,
+                                                             maximumBytes: 180_000)
+                let image = try KutanaCloudListingMedia.read(record["photo1"] as? CKAsset, maximumBytes: 1_500_000)
+                precondition(cover == photo.thumbnail && image == photo.jpeg)
+                return .init(id: record.recordID, creator: appleOpaqueID)
+            }
+        )
+        _ = try await publishingMedia.publish(reviewedMedia, confirmed: true, now: now)
+        do {
+            let oversizedReview = KutanaCloudPublication.Review(.listing(sampleDraft, photos: Array(repeating: photo, count: 6)))
+            _ = try await publishingMedia.publish(oversizedReview, confirmed: true, now: now)
+            fatalError("Must not call transport with more than five photos")
+        } catch KutanaCloudListingMedia.MediaError.tooMany {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

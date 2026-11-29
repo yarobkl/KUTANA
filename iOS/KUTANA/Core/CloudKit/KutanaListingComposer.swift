@@ -16,7 +16,7 @@ struct KutanaListingComposer: View {
     @State private var photos: [KutanaListingPhotoDraft] = []
     @State private var processing = false
     @State private var error: String?
-    @State private var review: ListingDraftInput?
+    @State private var review: KutanaListingReviewSnapshot?
     private let categories = ["Téléphones", "Informatique", "Électroménager", "Meubles", "Véhicules",
                               "Mode", "Maison", "Matériel professionnel", "Autres"]
 
@@ -88,27 +88,8 @@ struct KutanaListingComposer: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer", action: { dismiss() }) }
             }
-            .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
-                if let review {
-                    NavigationStack {
-                        List {
-                            if !photos.isEmpty {
-                                KutanaListingGallery(photos: photos.map(\.jpeg))
-                                    .listRowInsets(.init())
-                            }
-                            Section {
-                                Text(review.p_title).font(.title2.bold())
-                                Text("\(review.p_price_xaf.formatted(.number.locale(Locale(identifier: "fr_FR")))) FCFA")
-                                Text("\(review.p_city) · \(review.p_category)").foregroundStyle(.secondary)
-                                Text(review.p_description)
-                            }
-                            Section { Text("Aperçu de développement. Rien n’a été publié.").font(.footnote) }
-                        }
-                        .navigationTitle("Aperçu")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Modifier") { self.review = nil } } }
-                    }
-                }
+            .sheet(item: $review) { snapshot in
+                KutanaListingReviewSheet(snapshot: snapshot)
             }
             .task { await loadVisualQAFixturesIfRequested() }
             .onChange(of: picked) { _, selection in
@@ -148,7 +129,8 @@ struct KutanaListingComposer: View {
 
     private func validate() {
         do {
-            review = try ListingDraftInput(category: category, title: title, description: description, city: city, price: price)
+            let draft = try ListingDraftInput(category: category, title: title, description: description, city: city, price: price)
+            review = KutanaListingReviewSnapshot(input: draft, photos: photos)
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -167,6 +149,45 @@ struct KutanaListingComposer: View {
             } catch { failed += 1 }
         }
         error = failed == 0 ? nil : "Certaines photos n’ont pas pu être ajoutées. Essaie une autre image."
+    }
+}
+
+/// A review represents the exact fields and order visible on screen. Subsequent
+/// edits create a different snapshot; drafts are never implicitly published.
+struct KutanaListingReviewSnapshot: Identifiable, Sendable {
+    let id = UUID()
+    let input: ListingDraftInput
+    let photos: [KutanaListingPhotoDraft]
+}
+
+struct KutanaListingReviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let snapshot: KutanaListingReviewSnapshot
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !snapshot.photos.isEmpty {
+                    KutanaListingGallery(photos: snapshot.photos.map(\.jpeg))
+                        .listRowInsets(.init())
+                }
+                Section {
+                    Text(snapshot.input.p_title).font(.title2.bold())
+                    Text("\(snapshot.input.p_price_xaf.formatted(.number.locale(Locale(identifier: "fr_FR")))) FCFA")
+                    Text("\(snapshot.input.p_city) · \(snapshot.input.p_category)").foregroundStyle(.secondary)
+                    Text(snapshot.input.p_description)
+                }
+                if !snapshot.photos.isEmpty {
+                    Section {
+                        Label("\(snapshot.photos.count) photo(s) · la première est la couverture", systemImage: "photo.stack")
+                    }
+                }
+                Section { Text("Aperçu de développement. Rien n’a été publié.").font(.footnote) }
+            }
+            .navigationTitle("Aperçu")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Modifier") { dismiss() } } }
+        }
     }
 }
 
