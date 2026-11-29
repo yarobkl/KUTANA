@@ -103,6 +103,28 @@ import Foundation
             _ = try await differentCreator.publish(review, confirmed: true, now: now)
             fatalError("Must not report success for the wrong creator")
         } catch KutanaCloudPublication.Rejection.unexpectedSavedRecord {}
+        let chosenRecipient = CKRecord.ID(recordName: "synthetic-recipient")
+        let reviewedShare = KutanaPrivateInvitation.Review(kind: .applicationCV, recipientID: chosenRecipient)
+        let mockURL = URL(fileURLWithPath: "/dev/null")
+        let inviter = KutanaPrivateInvitation(
+            accountStatus: { .available },
+            ownerID: { appleOpaqueID },
+            savePrivateShare: { review, owner in
+                precondition(review.kind == .applicationCV && review.recipientID == chosenRecipient)
+                precondition(owner == appleOpaqueID)
+                return mockURL
+            }
+        )
+        do {
+            _ = try await inviter.prepare(reviewedShare, confirmed: false)
+            fatalError("Must not create an unconfirmed share")
+        } catch KutanaPrivateInvitation.Rejection.notConfirmed {}
+        do {
+            _ = try await inviter.prepare(.init(kind: .applicationCV, recipientID: appleOpaqueID), confirmed: true)
+            fatalError("Must not invite the owner")
+        } catch KutanaPrivateInvitation.Rejection.invalidRecipient {}
+        let invite = try await inviter.prepare(reviewedShare, confirmed: true)
+        precondition(invite == mockURL)
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
