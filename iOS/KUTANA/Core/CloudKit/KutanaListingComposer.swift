@@ -34,17 +34,20 @@ struct KutanaListingComposer: View {
                                 }
                                 let position = (photos.firstIndex(where: { $0.id == photo.id }) ?? 0) + 1
                                 Text(position == 1 ? "Photo principale" : "Photo \(position)")
+                                    .accessibilityIdentifier("kutana-photo-label-\(photo.id.uuidString)")
                                 Spacer()
                                 if position != 1 {
                                     Button { makeCover(photo.id) } label: { Image(systemName: "star") }
                                         .buttonStyle(.borderless)
                                         .accessibilityLabel("Mettre la photo \(position) en couverture")
+                                        .accessibilityIdentifier("kutana-photo-cover-\(photo.id.uuidString)")
                                 }
                                 Button(role: .destructive) { photos.removeAll { $0.id == photo.id } } label: {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Retirer la photo \(position)")
+                                .accessibilityIdentifier("kutana-photo-remove-\(photo.id.uuidString)")
                             }
                         }
                     }
@@ -107,12 +110,33 @@ struct KutanaListingComposer: View {
                     }
                 }
             }
+            .task { await loadVisualQAFixturesIfRequested() }
             .onChange(of: picked) { _, selection in
                 guard !selection.isEmpty else { return }
                 processing = true
                 Task { await importPhotos(selection) }
             }
         }
+    }
+
+    @MainActor private func loadVisualQAFixturesIfRequested() async {
+        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-kutanaVisualQA"), args.contains("-kutanaPhotoFixture"), photos.isEmpty else { return }
+        let colors: [UIColor] = [.systemBlue, .systemOrange]
+        let size = CGSize(width: 128, height: 96)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        do {
+            photos = try colors.enumerated().map { index, color in
+                let data = renderer.jpegData(withCompressionQuality: 0.9) {
+                    color.setFill()
+                    $0.fill(CGRect(origin: .zero, size: size))
+                }
+                let id = UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, UInt8(21 + index)))
+                return try KutanaListingPhotoDraft(data: data, id: id)
+            }
+        } catch { self.error = "Impossible de charger les exemples du simulateur." }
+        #endif
     }
 
     private func makeCover(_ id: UUID) {

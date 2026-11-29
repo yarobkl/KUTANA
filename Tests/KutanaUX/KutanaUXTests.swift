@@ -40,6 +40,25 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertFalse(app.buttons["Publier"].exists)
     }
 
+    func testListingPhotosCanBeReorderedAndRemoved() {
+        let app = launch(["-kutanaMarket", "-kutanaPhotoFixture"])
+        let compose = app.buttons["kutana-create-listing"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 8))
+        compose.tap()
+        let firstID = "00000000-0000-4000-8000-000000000015"
+        let secondID = "00000000-0000-4000-8000-000000000016"
+        let first = app.staticTexts["kutana-photo-label-" + firstID]
+        let second = app.staticTexts["kutana-photo-label-" + secondID]
+        XCTAssertTrue(first.waitForExistence(timeout: 7))
+        XCTAssertEqual(first.label, "Photo principale")
+        XCTAssertEqual(second.label, "Photo 2")
+        app.buttons["kutana-photo-cover-" + secondID].tap()
+        XCTAssertEqual(second.label, "Photo principale")
+        app.buttons["kutana-photo-remove-" + firstID].tap()
+        XCTAssertFalse(first.exists)
+        XCTAssertEqual(second.label, "Photo principale")
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]
