@@ -61,7 +61,7 @@ import Foundation
         let sampleDraft = try ListingDraftInput(category: "Véhicules", title: "Vélo de test",
                                                description: "Une description fictive", city: "Brazzaville", price: "25000")
         let publicListing = KutanaPublicRecordFactory.listing(sampleDraft, id: listingID, displayID: publicAuthor, publishedAt: now)
-        let publicFields = Set(["ownerID", "state", "publishedAt", "category", "title", "details", "city", "priceXAF", "expiresAt"])
+        let publicFields = Set(["ownerID", "state", "publishedAt", "category", "title", "details", "city", "priceXAF", "expiresAt", "searchPrefixes"])
         precondition(Set(publicListing.allKeys()) == publicFields)
         let decodedPublic = try KutanaCloudDecoding.listing(publicListing, now: now)
         precondition(decodedPublic.seller_id == publicAuthor && decodedPublic.expires_at == now.addingTimeInterval(30 * 24 * 60 * 60))
@@ -141,6 +141,18 @@ import Foundation
         let extended = KutanaCatalogueResults.merge(initialPage, with: [initialPage[4], late])
         precondition(extended.count == 51 && visible(extended) == [late.id])
         precondition(KutanaCatalogueResults.matches("refrigerateur occasion", values: ["Réfrigérateur d’occasion"]))
+        let indexed = KutanaCloudSearch.prefixes(["Réfrigérateur 250 L", "Pointe-Noire"])
+        precondition(indexed.contains("refrig") && indexed.contains("point") && indexed.contains("noir"))
+        precondition(!indexed.contains("frig") && !indexed.contains("moungali"))
+        let search = KutanaCloudSearch(text: "Réfrig Pointe-Noire", filter: "Électroménager")
+        precondition(Set(search.tokens) == Set(["refrig", "pointe", "noire"]))
+        let searchable = NSMutableDictionary(dictionary: ["state": "published",
+                                                           "category": "Électroménager",
+                                                           "searchPrefixes": indexed])
+        let predicate = search.predicate(base: NSPredicate(format: "state == %@", "published"), filterKey: "category")
+        precondition(predicate.evaluate(with: searchable))
+        searchable["category"] = "Mode"
+        precondition(!predicate.evaluate(with: searchable))
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

@@ -23,6 +23,10 @@ struct KutanaCloudPreview: View {
     @State private var jobCursor: CKQueryOperation.Cursor?
     @State private var marketCursor: CKQueryOperation.Cursor?
     @State private var jobLoading = false
+    @State private var jobRevision = UUID()
+    @State private var marketRevision = UUID()
+    @State private var jobScope: KutanaCloudSearch?
+    @State private var marketScope: KutanaCloudSearch?
     @State private var marketLoading = false
     @State private var jobPageError = false
     @State private var marketPageError = false
@@ -49,6 +53,9 @@ struct KutanaCloudPreview: View {
         _tab = State(initialValue: .jobs)
     }
 
+    private var jobSearchScope: KutanaCloudSearch { .init(text: jobSearch, filter: contract) }
+    private var marketSearchScope: KutanaCloudSearch { .init(text: marketSearch, filter: category) }
+
     private enum CatalogueState: Equatable { case loading, ready, unavailable }
 
     var body: some View {
@@ -73,7 +80,7 @@ struct KutanaCloudPreview: View {
                 }
                 let visible = jobs.filter {
                     $0.contract_type == (contract ?? $0.contract_type)
-                        && KutanaCatalogueResults.matches(jobSearch, values: [$0.title, $0.company, $0.city])
+                        && KutanaCatalogueResults.matches(jobSearch, values: [$0.title, $0.company, $0.city, $0.contract_type])
                 }
                 if jobState == .ready && !visible.isEmpty {
                     Section("Offres récentes") {
@@ -86,11 +93,11 @@ struct KutanaCloudPreview: View {
                         }
                     }
                 } else {
-                    catalogueStatus(jobState, hasMore: jobCursor != nil, filtered: !jobSearch.isEmpty || contract != nil,
+                    catalogueStatus(catalogue != nil && jobScope != jobSearchScope ? .loading : jobState, hasMore: jobCursor != nil, filtered: !jobSearch.isEmpty || contract != nil,
                                     emptyTitle: "Aucune offre pour le moment", icon: "briefcase",
                                     retry: { await loadJobs() })
                 }
-                if jobCursor != nil {
+                if jobCursor != nil && jobScope == jobSearchScope {
                     moreResults(isLoading: jobLoading, hasError: jobPageError) {
                         await loadJobs(more: true)
                     }
@@ -114,7 +121,14 @@ struct KutanaCloudPreview: View {
                 }
             }
             .refreshable { await loadJobs() }
-            .task { if jobState == .loading { await loadJobs() } }
+            .task(id: [jobSearch, contract ?? ""]) {
+                if catalogue == nil {
+                    if jobState == .loading { await loadJobs() }
+                } else if jobScope != jobSearchScope || jobState == .loading {
+                    do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+                    await loadJobs()
+                }
+            }
         }
     }
 
@@ -140,11 +154,11 @@ struct KutanaCloudPreview: View {
                         }
                     }
                 } else {
-                    catalogueStatus(marketState, hasMore: marketCursor != nil, filtered: !marketSearch.isEmpty || category != nil,
+                    catalogueStatus(catalogue != nil && marketScope != marketSearchScope ? .loading : marketState, hasMore: marketCursor != nil, filtered: !marketSearch.isEmpty || category != nil,
                                     emptyTitle: "Aucune annonce pour le moment", icon: "tag",
                                     retry: { await loadListings() })
                 }
-                if marketCursor != nil {
+                if marketCursor != nil && marketScope == marketSearchScope {
                     moreResults(isLoading: marketLoading, hasError: marketPageError) {
                         await loadListings(more: true)
                     }
@@ -168,7 +182,14 @@ struct KutanaCloudPreview: View {
                 }
             }
             .refreshable { await loadListings() }
-            .task { if marketState == .loading { await loadListings() } }
+            .task(id: [marketSearch, category ?? ""]) {
+                if catalogue == nil {
+                    if marketState == .loading { await loadListings() }
+                } else if marketScope != marketSearchScope || marketState == .loading {
+                    do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+                    await loadListings()
+                }
+            }
         }
     }
 
@@ -409,7 +430,6 @@ struct KutanaCloudPreview: View {
     }
 
     @MainActor private func loadJobs(more: Bool = false) async {
-        guard !jobLoading else { return }
         guard let catalogue else {
             #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
             jobs = KutanaCatalogueFixtures.jobs
@@ -420,27 +440,38 @@ struct KutanaCloudPreview: View {
             #endif
             return
         }
-        guard !more || jobCursor != nil else { return }
+        let scope = jobSearchScope
+        guard !more || (jobCursor != nil && jobScope == scope && !jobLoading) else { return }
+        let revision = UUID()
+        jobRevision = revision
         jobLoading = true
-        defer { jobLoading = false }
+        if !more && jobScope != scope {
+            jobState = .loading
+            jobCursor = nil
+        }
+        defer { if jobRevision == revision { jobLoading = false } }
         do {
-            let next = try await catalogue.publishedJobs(limit: 25, cursor: more ? jobCursor : nil)
+            let next = try await catalogue.publishedJobs(limit: 25, cursor: more ? jobCursor : nil, search: scope)
             try Task.checkCancellation()
+            guard jobRevision == revision, jobSearchScope == scope else { return }
             jobs = more ? KutanaCatalogueResults.merge(jobs, with: next.items) : next.items
             jobCursor = next.cursor
+            jobScope = scope
             jobPageError = false
             jobState = .ready
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled {
-                if more { jobPageError = true }
-                else if jobs.isEmpty { jobState = .unavailable }
+            guard !Task.isCancelled, jobRevision == revision, jobSearchScope == scope else { return }
+            if more {
+                jobPageError = true
+            } else {
+                jobScope = scope
+                jobState = .unavailable
             }
         }
     }
 
     @MainActor private func loadListings(more: Bool = false) async {
-        guard !marketLoading else { return }
         guard let catalogue else {
             #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
             listings = KutanaCatalogueFixtures.listings
@@ -451,21 +482,33 @@ struct KutanaCloudPreview: View {
             #endif
             return
         }
-        guard !more || marketCursor != nil else { return }
+        let scope = marketSearchScope
+        guard !more || (marketCursor != nil && marketScope == scope && !marketLoading) else { return }
+        let revision = UUID()
+        marketRevision = revision
         marketLoading = true
-        defer { marketLoading = false }
+        if !more && marketScope != scope {
+            marketState = .loading
+            marketCursor = nil
+        }
+        defer { if marketRevision == revision { marketLoading = false } }
         do {
-            let next = try await catalogue.publishedListings(limit: 25, cursor: more ? marketCursor : nil)
+            let next = try await catalogue.publishedListings(limit: 25, cursor: more ? marketCursor : nil, search: scope)
             try Task.checkCancellation()
+            guard marketRevision == revision, marketSearchScope == scope else { return }
             listings = more ? KutanaCatalogueResults.merge(listings, with: next.items) : next.items
             marketCursor = next.cursor
+            marketScope = scope
             marketPageError = false
             marketState = .ready
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled {
-                if more { marketPageError = true }
-                else if listings.isEmpty { marketState = .unavailable }
+            guard !Task.isCancelled, marketRevision == revision, marketSearchScope == scope else { return }
+            if more {
+                marketPageError = true
+            } else {
+                marketScope = scope
+                marketState = .unavailable
             }
         }
     }

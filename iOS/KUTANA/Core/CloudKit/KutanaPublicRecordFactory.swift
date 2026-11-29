@@ -22,6 +22,7 @@ enum KutanaPublicRecordFactory {
         record["title"] = input.p_title as CKRecordValue
         record["details"] = input.p_description as CKRecordValue
         record["city"] = input.p_city as CKRecordValue
+        record["searchPrefixes"] = KutanaCloudSearch.prefixes([input.p_title, input.p_category, input.p_city]) as CKRecordValue
         record["priceXAF"] = NSNumber(value: input.p_price_xaf)
         record["expiresAt"] = publishedAt.addingTimeInterval(30 * 24 * 60 * 60) as CKRecordValue
         return record
@@ -35,6 +36,7 @@ enum KutanaPublicRecordFactory {
         record["company"] = input.p_company as CKRecordValue
         record["city"] = input.p_city as CKRecordValue
         record["contract"] = input.p_contract_type as CKRecordValue
+        record["searchPrefixes"] = KutanaCloudSearch.prefixes([input.p_title, input.p_company, input.p_city, input.p_contract_type]) as CKRecordValue
         record["details"] = input.p_description as CKRecordValue
         return record
     }

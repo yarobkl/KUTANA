@@ -19,13 +19,14 @@ actor KutanaCloudCatalogue {
     private static let jobKeys = ["ownerID", "title", "company", "city", "contract", "details", "state", "publishedAt"]
     private static let listingKeys = ["ownerID", "category", "title", "details", "city", "priceXAF", "state", "publishedAt", "expiresAt"]
 
-    func publishedJobs(limit: Int = 30, cursor: CKQueryOperation.Cursor? = nil) async throws -> Page<JobRecord> {
+    func publishedJobs(limit: Int = 30, cursor: CKQueryOperation.Cursor? = nil, search: KutanaCloudSearch = .init()) async throws -> Page<JobRecord> {
         let page: (matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)], queryCursor: CKQueryOperation.Cursor?)
         if let cursor {
             page = try await database.records(continuingMatchFrom: cursor, desiredKeys: Self.jobKeys,
                                               resultsLimit: min(max(limit, 1), 50))
         } else {
-            let query = CKQuery(recordType: "PublicJob", predicate: NSPredicate(format: "state == %@", "published"))
+            let base = NSPredicate(format: "state == %@", "published")
+            let query = CKQuery(recordType: "PublicJob", predicate: search.predicate(base: base, filterKey: "contract"))
             query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
             page = try await database.records(matching: query, desiredKeys: Self.jobKeys, resultsLimit: min(max(limit, 1), 50))
         }
@@ -36,14 +37,14 @@ actor KutanaCloudCatalogue {
     }
 
     func publishedListings(limit: Int = 30, cursor: CKQueryOperation.Cursor? = nil,
-                           now: Date = .now) async throws -> Page<ListingRecord> {
+                           search: KutanaCloudSearch = .init(), now: Date = .now) async throws -> Page<ListingRecord> {
         let page: (matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)], queryCursor: CKQueryOperation.Cursor?)
         if let cursor {
             page = try await database.records(continuingMatchFrom: cursor, desiredKeys: Self.listingKeys,
                                               resultsLimit: min(max(limit, 1), 50))
         } else {
-            let query = CKQuery(recordType: "PublicListing",
-                                predicate: NSPredicate(format: "state == %@ AND expiresAt > %@", "published", now as NSDate))
+            let base = NSPredicate(format: "state == %@ AND expiresAt > %@", "published", now as NSDate)
+            let query = CKQuery(recordType: "PublicListing", predicate: search.predicate(base: base, filterKey: "category"))
             query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
             page = try await database.records(matching: query, desiredKeys: Self.listingKeys, resultsLimit: min(max(limit, 1), 50))
         }
@@ -81,6 +82,43 @@ actor KutanaCloudCatalogue {
     }
 }
 
+/// Search the whole published collection without indexing details, mail,
+/// CV content, private drafts, or other irrelevant fields.
+struct KutanaCloudSearch: Equatable, Sendable {
+    var text: String = ""
+    var filter: String? = nil
+
+    static func words(from text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                     locale: Locale(identifier: "fr"))
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    var tokens: [String] {
+        // Bound query size and keep the most specific words.
+        Array(Set(Self.words(from: text).map { String($0.prefix(24)) })
+            .sorted { $0.count == $1.count ? $0 < $1 : $0.count > $1.count }.prefix(5))
+    }
+
+    static func prefixes(_ values: [String]) -> [String] {
+        Set(values.flatMap(words).flatMap { word in
+            let length = min(word.count, 24)
+            return (1...length).map { String(word.prefix($0)) }
+        }).sorted()
+    }
+
+    func predicate(base: NSPredicate, filterKey: String) -> NSPredicate {
+        var terms = [base]
+        if let filter {
+            terms.append(NSPredicate(format: "%K == %@", filterKey, filter))
+        }
+        for token in tokens {
+            terms.append(NSPredicate(format: "searchPrefixes CONTAINS %@", token))
+        }
+        return NSCompoundPredicate(andPredicateWithSubpredicates: terms)
+    }
+}
+
 enum KutanaCatalogueResults {
     static func merge<T: Identifiable>(_ current: [T], with extra: [T]) -> [T] {
         var known = Set<T.ID>()
@@ -88,8 +126,9 @@ enum KutanaCatalogueResults {
     }
 
     static func matches(_ query: String, values: [String]) -> Bool {
-        query.split(whereSeparator: { $0.isWhitespace }).allSatisfy { word in
-            values.contains { $0.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        let indexedWords = values.flatMap(KutanaCloudSearch.words)
+        return KutanaCloudSearch.words(from: query).allSatisfy { token in
+            indexedWords.contains { $0.hasPrefix(token) }
         }
     }
 }
