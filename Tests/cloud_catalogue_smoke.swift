@@ -431,6 +431,9 @@ import UniformTypeIdentifiers
         let alert = KutanaAlertPolicy.preview(for: newAlert, systemAllowsAlerts: true, selectedTopics: [.messages])
         precondition(alert?.body == "Tu as un nouveau message.")
         precondition(Set(alert?.localPayload.keys.map { $0 } ?? []) == Set(["topic", "event"]))
+        precondition(KutanaWritingPolicy.usesOnlyExistingNumbers("Réfrigérateur 250 L", from: "Frigo 250 L"))
+        precondition(!KutanaWritingPolicy.usesOnlyExistingNumbers("À 85000 FCFA", from: "Frigo 250 L"))
+        precondition(KutanaWritingPolicy.cleaned("    ", maximum: 120) == nil)
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

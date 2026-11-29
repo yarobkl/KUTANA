@@ -34,6 +34,9 @@ struct KutanaContactSheet: View {
                             .accessibilityIdentifier("kutana-contact-message")
                     }
                 }
+                if !showPreview, case .followUp = target {
+                    KutanaWritingAssistBox(mode: .followUp, input: message) { _, proposedText in message = proposedText }
+                }
                 Section {
                     if showPreview {
                         Text("Aperçu de développement. Aucun message n’a été envoyé.")

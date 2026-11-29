@@ -76,6 +76,10 @@ struct KutanaListingComposer: View {
                     TextField("État, détails et lieu de retrait", text: $description, axis: .vertical)
                         .lineLimit(3...6)
                 }
+                KutanaWritingAssistBox(mode: .listing, input: title + "\n" + description) { proposedTitle, proposedText in
+                    title = proposedTitle
+                    description = proposedText
+                }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section {
                     Button("Vérifier mon annonce", action: validate)
