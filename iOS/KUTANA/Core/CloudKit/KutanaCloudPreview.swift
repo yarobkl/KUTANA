@@ -15,6 +15,10 @@ struct KutanaCloudPreview: View {
     @State private var marketSearch = ""
     @State private var contract: String?
     @State private var category: String?
+    @State private var jobPath: [UUID] = []
+    @State private var marketPath: [UUID] = []
+    @AppStorage("kutana.cloud.books.jobs.v1") private var savedJobs = ""
+    @AppStorage("kutana.cloud.books.listings.v1") private var savedListings = ""
     @State private var tab: Tab
     private let catalogue: KutanaCloudCatalogue?
     private let identity: KutanaCloudIdentity?
@@ -51,13 +55,11 @@ struct KutanaCloudPreview: View {
     }
 
     private var jobsTab: some View {
-        NavigationStack {
+        NavigationStack(path: $jobPath) {
             List {
-                if jobSearch.isEmpty && contract == nil {
-                    KutanaCatalogueHero(eyebrow: "KUTANA · EMPLOI", title: "Le bon poste.\nPlus près de toi.",
-                                       subtitle: "Des opportunités qui comptent, dans ta ville.", symbol: "briefcase.fill")
-                        .listRowInsets(.init(top: 8, leading: 0, bottom: 4, trailing: 0))
-                        .listRowBackground(Color.clear)
+                if jobSearch.isEmpty {
+                    catalogueControls(items: ["CDI", "CDD", "Stage", "Alternance"], selection: $contract,
+                                      subtitle: "Offres au Congo", market: false)
                 }
                 let visible = jobs.filter {
                     $0.contract_type == (contract ?? $0.contract_type)
@@ -66,11 +68,7 @@ struct KutanaCloudPreview: View {
                 if jobState == .ready && !visible.isEmpty {
                     Section("Offres récentes") {
                         ForEach(visible) { job in
-                            NavigationLink {
-                                detail(title: job.title, subtitle: job.company,
-                                       label: job.contract_type, city: job.city,
-                                       description: job.description, heading: "L’offre")
-                            } label: {
+                            NavigationLink(value: job.id) {
                                 row(title: job.title, subtitle: job.company,
                                     city: job.city, label: job.contract_type, icon: "briefcase")
                             }
@@ -80,6 +78,16 @@ struct KutanaCloudPreview: View {
                     catalogueStatus(jobState, filtered: !jobSearch.isEmpty || contract != nil,
                                     emptyTitle: "Aucune offre pour le moment", icon: "briefcase",
                                     retry: loadJobs)
+                }
+            }
+            .navigationDestination(for: UUID.self) { id in
+                if let job = jobs.first(where: { $0.id == id }) {
+                    detail(title: job.title, subtitle: job.company,
+                           label: job.contract_type, city: job.city,
+                           description: job.description, heading: "L’offre",
+                           symbol: "briefcase.fill", id: id, bookmarks: $savedJobs)
+                } else {
+                    ContentUnavailableView("Offre indisponible", systemImage: "briefcase")
                 }
             }
             .navigationTitle("Emploi")
@@ -95,13 +103,11 @@ struct KutanaCloudPreview: View {
     }
 
     private var marketTab: some View {
-        NavigationStack {
+        NavigationStack(path: $marketPath) {
             List {
-                if marketSearch.isEmpty && category == nil {
-                    KutanaCatalogueHero(eyebrow: "KUTANA · ANNONCES", title: "Trouve la bonne affaire.",
-                                       subtitle: "Des objets à découvrir près de chez toi.", symbol: "tag.fill")
-                        .listRowInsets(.init(top: 8, leading: 0, bottom: 4, trailing: 0))
-                        .listRowBackground(Color.clear)
+                if marketSearch.isEmpty {
+                    catalogueControls(items: ["Véhicules", "Meubles", "Informatique", "Mode"], selection: $category,
+                                      subtitle: "Acheter et vendre au Congo", market: true)
                 }
                 let visible = listings.filter {
                     $0.category == (category ?? $0.category)
@@ -110,13 +116,10 @@ struct KutanaCloudPreview: View {
                 if marketState == .ready && !visible.isEmpty {
                     Section("Annonces récentes") {
                         ForEach(visible) { item in
-                            NavigationLink {
-                                detail(title: item.title, subtitle: price(item.price_xaf),
-                                       label: item.category, city: item.city,
-                                       description: item.description, heading: "Description")
-                            } label: {
+                            NavigationLink(value: item.id) {
                                 row(title: item.title, subtitle: price(item.price_xaf),
-                                    city: item.city, label: item.category, icon: "tag")
+                                    city: item.city, label: item.category,
+                                    icon: categorySymbol(item.category), isMarket: true)
                             }
                         }
                     }
@@ -124,6 +127,16 @@ struct KutanaCloudPreview: View {
                     catalogueStatus(marketState, filtered: !marketSearch.isEmpty || category != nil,
                                     emptyTitle: "Aucune annonce pour le moment", icon: "tag",
                                     retry: loadListings)
+                }
+            }
+            .navigationDestination(for: UUID.self) { id in
+                if let item = listings.first(where: { $0.id == id }) {
+                    detail(title: item.title, subtitle: price(item.price_xaf),
+                           label: item.category, city: item.city,
+                           description: item.description, heading: "Description",
+                           symbol: categorySymbol(item.category), id: id, bookmarks: $savedListings)
+                } else {
+                    ContentUnavailableView("Annonce indisponible", systemImage: "tag")
                 }
             }
             .navigationTitle("Annonces")
@@ -157,22 +170,102 @@ struct KutanaCloudPreview: View {
                     Text("Les offres et les annonces peuvent être consultées sans connexion.")
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
+                Section {
+                    let jobIDs = bookmarkIDs(savedJobs)
+                    let listingIDs = bookmarkIDs(savedListings)
+                    let visibleJobs = jobs.filter { jobIDs.contains($0.id.uuidString) }
+                    let visibleListings = listings.filter { listingIDs.contains($0.id.uuidString) }
+                    if jobIDs.isEmpty && listingIDs.isEmpty {
+                        Text("Aucun favori enregistré.").foregroundStyle(.secondary)
+                    }
+                    ForEach(visibleJobs) { job in
+                        NavigationLink {
+                            detail(title: job.title, subtitle: job.company,
+                                   label: job.contract_type, city: job.city, description: job.description,
+                                   heading: "L’offre", symbol: "briefcase.fill", id: job.id, bookmarks: $savedJobs)
+                        } label: { Label(job.title, systemImage: "briefcase") }
+                    }
+                    ForEach(visibleListings) { item in
+                        NavigationLink {
+                            detail(title: item.title, subtitle: price(item.price_xaf),
+                                   label: item.category, city: item.city, description: item.description,
+                                   heading: "Description", symbol: categorySymbol(item.category), id: item.id, bookmarks: $savedListings)
+                        } label: { Label(item.title, systemImage: "tag") }
+                    }
+                    if visibleJobs.count + visibleListings.count < jobIDs.count + listingIDs.count {
+                        Text("Certains favoris ne figurent pas dans le catalogue chargé.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Favoris sur cet iPhone")
+                }
             }
             .navigationTitle("Compte")
             .refreshable { await refreshIdentity() }
         }
     }
 
-    private func row(title: String, subtitle: String, city: String, label: String, icon: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+    private func catalogueControls(items: [String], selection: Binding<String?>,
+                                   subtitle: String, market: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Text("K")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(.white)
+                    .padding(5)
+                    .background(.blue, in: RoundedRectangle(cornerRadius: 5))
+                    .accessibilityHidden(true)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(items, id: \.self) { value in
+                        let selected = selection.wrappedValue == value
+                        Button {
+                            selection.wrappedValue = selected ? nil : value
+                        } label: {
+                            if market {
+                                Label(value, systemImage: categorySymbol(value)).fixedSize()
+                            } else {
+                                Text(value).fixedSize()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .tint(selected ? Color.accentColor : Color.primary)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(.vertical, 7)
+        .listRowBackground(Color.clear)
+        .listRowInsets(.init(top: 6, leading: 0, bottom: 4, trailing: 0))
+    }
+
+    private func categorySymbol(_ category: String) -> String {
+        switch category {
+        case "Véhicules": "car.side"
+        case "Meubles": "chair"
+        case "Informatique": "laptopcomputer"
+        case "Mode": "tshirt"
+        default: "tag"
+        }
+    }
+
+    private func row(title: String, subtitle: String, city: String, label: String,
+                     icon: String, isMarket: Bool = false) -> some View {
+        HStack(alignment: .center, spacing: 13) {
             Image(systemName: icon)
-                .foregroundStyle(Color.accentColor)
-                .padding(10)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .font(isMarket ? .title3.weight(.medium) : .body.weight(.medium))
+                .foregroundStyle(isMarket ? Color.primary : Color.secondary)
+                .frame(width: isMarket ? 54 : 38, height: isMarket ? 54 : 38)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: isMarket ? 14 : 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
-                Text(subtitle).font(.subheadline)
+                Text(subtitle).font(isMarket ? .subheadline.weight(.semibold) : .subheadline)
                 Text("\(city) · \(label)").font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -181,16 +274,54 @@ struct KutanaCloudPreview: View {
     }
 
     private func detail(title: String, subtitle: String, label: String, city: String,
-                        description: String, heading: String) -> some View {
-        List {
-            KutanaCatalogueHero(eyebrow: label, title: title, subtitle: subtitle,
-                               symbol: heading == "L’offre" ? "briefcase.fill" : "tag.fill", compact: true)
-                .listRowInsets(.init(top: 8, leading: 0, bottom: 8, trailing: 0))
-                .listRowBackground(Color.clear)
-            Label(city, systemImage: "mappin").foregroundStyle(.secondary)
+                        description: String, heading: String, symbol: String,
+                        id: UUID, bookmarks: Binding<String>) -> some View {
+        let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
+        return List {
+            VStack(alignment: .leading, spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(14)
+                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                    .accessibilityHidden(true)
+                Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text(subtitle).font(.title3).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 12)
+            .listRowInsets(.init(top: 8, leading: 0, bottom: 8, trailing: 0))
+            .listRowBackground(Color.clear)
+            Section("En bref") {
+                Label(city, systemImage: "mappin.circle")
+                Label(label, systemImage: symbol)
+            }
             Section(heading) { Text(description).textSelection(.enabled) }
         }
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                let key = id.uuidString
+                var current = bookmarkIDs(bookmarks.wrappedValue)
+                if !current.insert(key).inserted { current.remove(key) }
+                bookmarks.wrappedValue = current.sorted().joined(separator: ",")
+            } label: {
+                Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
+                      systemImage: bookmarked ? "bookmark.fill" : "bookmark")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .sensoryFeedback(.selection, trigger: bookmarked)
+            .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Garde cette fiche sur cet iPhone")
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+        .navigationTitle("Détails")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func bookmarkIDs(_ stored: String) -> Set<String> {
+        Set(stored.split(separator: ",").map(String.init))
     }
 
     private func filterMenu(_ name: String, selection: Binding<String?>, values: [String]) -> some View {
@@ -239,7 +370,7 @@ struct KutanaCloudPreview: View {
     }
 
     private func price(_ amount: Int64) -> String {
-        "\(amount.formatted(.number.locale(Locale(identifier: "fr_CG")))) FCFA"
+        "\(amount.formatted(.number.locale(Locale(identifier: "fr_FR")))) FCFA"
     }
 
     @MainActor private func loadJobs() async {
@@ -247,6 +378,9 @@ struct KutanaCloudPreview: View {
             #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
             jobs = KutanaCatalogueFixtures.jobs
             jobState = .ready
+            if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = jobs.first?.id {
+                jobPath = [id]
+            }
             #endif
             return
         }
@@ -266,6 +400,9 @@ struct KutanaCloudPreview: View {
             #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
             listings = KutanaCatalogueFixtures.listings
             marketState = .ready
+            if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = listings.first?.id {
+                marketPath = [id]
+            }
             #endif
             return
         }

@@ -29,3 +29,5 @@ capture() {
 capture 01-emploi-clair light
 capture 02-annonces-clair light -kutanaMarket
 capture 03-emploi-sombre dark
+capture 04-fiche-emploi light -kutanaDetail
+capture 05-fiche-annonce dark -kutanaMarket -kutanaDetail
