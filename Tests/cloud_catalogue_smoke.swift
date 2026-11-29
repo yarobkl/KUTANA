@@ -238,6 +238,31 @@ import UniformTypeIdentifiers
         var sold = try KutanaSellerLifecycle(listingID: listingID, state: .published, action: .markSold)
         try sold.acknowledge(.savePrivateSnapshot)
         precondition(sold.next == .markPublicSold)
+        let archiveIntent = try KutanaSellerLifecycle(listingID: listingID, state: .published, action: .withdraw)
+        let snapshot = KutanaPrivateSellerArchive.Snapshot(lifecycle: archiveIntent, input: sampleDraft, photos: [photo])
+        let archive = KutanaPrivateSellerArchive(
+            accountStatus: { .available },
+            userID: { appleOpaqueID },
+            savePrivateRecord: { record, zone, revision in
+                precondition(record.recordType == "PrivateSellerListing")
+                precondition(record.recordID.zoneID == zone.zoneID)
+                precondition(record.recordID.zoneID != publicListing.recordID.zoneID)
+                precondition(record["searchPrefixes"] == nil && record["ownerID"] == nil && record["publishedAt"] == nil)
+                precondition(revision == "prior-revision")
+                guard let bytes = record["operation"] as? Data else { fatalError("Missing private intent") }
+                let savedIntent = try JSONDecoder().decode(KutanaSellerLifecycle.self, from: bytes)
+                precondition(savedIntent.next == .savePrivateSnapshot && savedIntent.operationID == archiveIntent.operationID)
+                let preservedCover = try KutanaCloudListingMedia.read(record[KutanaCloudListingMedia.coverKey] as? CKAsset, maximumBytes: 180_000)
+                precondition(preservedCover == photo.thumbnail)
+                return .init(id: record.recordID, creator: appleOpaqueID, revision: "new-revision")
+            }
+        )
+        do {
+            _ = try await archive.preserve(snapshot, confirmed: false)
+            fatalError("Unconfirmed seller archive write")
+        } catch KutanaPrivateSellerArchive.Rejection.notConfirmed {}
+        let archiveReceipt = try await archive.preserve(snapshot, confirmed: true, expectedRevision: "prior-revision")
+        precondition(archiveReceipt.revision == "new-revision")
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
