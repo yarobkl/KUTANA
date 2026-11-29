@@ -30,6 +30,16 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertFalse(clientele.exists)
     }
 
+    func testListingComposerOffersNativePhotoSelection() {
+        let app = launch(["-kutanaMarket"])
+        let compose = app.buttons["kutana-create-listing"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 8))
+        compose.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["kutana-add-listing-photos"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["kutana-review-listing"].exists)
+        XCTAssertFalse(app.buttons["Publier"].exists)
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]

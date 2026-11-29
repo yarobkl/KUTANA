@@ -14,6 +14,7 @@ struct KutanaCloudPreview: View {
     @State private var marketState = CatalogueState.loading
     @State private var jobSearch = ""
     @State private var marketSearch = ""
+    @State private var showListingComposer = false
     @State private var contract: String?
     @State private var category: String?
     @State private var jobPath: [UUID] = []
@@ -180,7 +181,12 @@ struct KutanaCloudPreview: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     filterMenu("Catégorie", selection: $category, values: ["Véhicules", "Meubles", "Informatique", "Mode", "Électroménager"] + listings.map(\.category))
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
+                        .accessibilityIdentifier("kutana-create-listing")
+                }
             }
+            .sheet(isPresented: $showListingComposer) { KutanaListingComposer() }
             .refreshable { await loadListings() }
             .task(id: [marketSearch, category ?? ""]) {
                 if catalogue == nil {

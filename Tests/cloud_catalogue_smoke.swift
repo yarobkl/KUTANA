@@ -1,5 +1,7 @@
 import CloudKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 @main struct CloudCatalogueSmoke {
     static func main() async throws {
@@ -153,6 +155,37 @@ import Foundation
         precondition(predicate.evaluate(with: searchable))
         searchable["category"] = "Mode"
         precondition(!predicate.evaluate(with: searchable))
+        // Synthetic pixels with embedded metadata mimic a selected image.
+        let color = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: nil, width: 900, height: 600, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: color,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { fatalError("Context") }
+        context.setFillColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+        let fixtureBytes = NSMutableData()
+        guard let fixtureImage = context.makeImage(),
+              let fixtureWriter = CGImageDestinationCreateWithData(fixtureBytes as CFMutableData,
+                                             UTType.jpeg.identifier as CFString, 1, nil) else { fatalError("Fixture") }
+        CGImageDestinationAddImage(fixtureWriter, fixtureImage, [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "Fictional original metadata"],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 1.0, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 1.0, kCGImagePropertyGPSLongitudeRef: "E"]
+        ] as CFDictionary)
+        precondition(CGImageDestinationFinalize(fixtureWriter))
+        let photo = try KutanaListingPhotoDraft(data: fixtureBytes as Data)
+        for data in [photo.jpeg, photo.thumbnail] {
+            guard let input = CGImageSourceCreateWithData(data as CFData, nil),
+                  let metadata = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any]
+            else { fatalError("Reencoded photo is invalid") }
+            precondition(metadata[kCGImagePropertyGPSDictionary] == nil)
+            let exif = metadata[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            precondition(exif?[kCGImagePropertyExifUserComment] == nil)
+        }
+        precondition(photo.jpeg.count < 1_500_000 && photo.thumbnail.count < 180_000)
+        do {
+            _ = try KutanaListingPhotoDraft(data: Data("invalid".utf8))
+            fatalError("Must reject invalid photo data")
+        } catch KutanaListingPhotoDraft.PhotoError.unsupported {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

@@ -1,0 +1,171 @@
+#if DEBUG
+import PhotosUI
+import SwiftUI
+import UIKit
+
+/// Development-only compose and review. It does not write to CloudKit yet:
+/// publishing waits for the signed Development and permissions test.
+struct KutanaListingComposer: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var description = ""
+    @State private var price = ""
+    @State private var city = ""
+    @State private var category = "Électroménager"
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var photos: [KutanaListingPhotoDraft] = []
+    @State private var processing = false
+    @State private var error: String?
+    @State private var review: ListingDraftInput?
+    private let categories = ["Téléphones", "Informatique", "Électroménager", "Meubles", "Véhicules",
+                              "Mode", "Maison", "Matériel professionnel", "Autres"]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if !photos.isEmpty {
+                        ForEach(photos) { photo in
+                            HStack(spacing: 12) {
+                                if let image = UIImage(data: photo.thumbnail) {
+                                    Image(uiImage: image).resizable().scaledToFill()
+                                        .frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .accessibilityHidden(true)
+                                }
+                                let position = (photos.firstIndex(where: { $0.id == photo.id }) ?? 0) + 1
+                                Text(position == 1 ? "Photo principale" : "Photo \(position)")
+                                Spacer()
+                                if position != 1 {
+                                    Button { makeCover(photo.id) } label: { Image(systemName: "star") }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("Mettre la photo \(position) en couverture")
+                                }
+                                Button(role: .destructive) { photos.removeAll { $0.id == photo.id } } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Retirer la photo \(position)")
+                            }
+                        }
+                    }
+                    if photos.count < KutanaListingPhotoDraft.maximumCount {
+                        PhotosPicker(selection: $picked,
+                                     maxSelectionCount: KutanaListingPhotoDraft.maximumCount - photos.count,
+                                     selectionBehavior: .ordered, matching: .images) {
+                            Label("Ajouter des photos", systemImage: "photo.on.rectangle.angled")
+                        }
+                        .disabled(processing)
+                        .accessibilityIdentifier("kutana-add-listing-photos")
+                    }
+                    if processing { ProgressView("Préparation des photos…") }
+                } header: {
+                    Text("Photos · \(photos.count)/5")
+                } footer: {
+                    Text("La photo principale apparaît dans les résultats. Rien n’est envoyé depuis cet aperçu.")
+                }
+                Section("Ton annonce") {
+                    TextField("Titre", text: $title)
+                    Picker("Catégorie", selection: $category) {
+                        ForEach(categories, id: \.self) { Text($0).tag($0) }
+                    }
+                    TextField("Prix en FCFA", text: $price).keyboardType(.numberPad)
+                    TextField("Ville", text: $city)
+                    TextField("État, détails et lieu de retrait", text: $description, axis: .vertical)
+                        .lineLimit(3...6)
+                }
+                if let error { Section { Text(error).foregroundStyle(.red) } }
+                Section {
+                    Button("Vérifier mon annonce", action: validate)
+                        .disabled(processing)
+                        .accessibilityIdentifier("kutana-review-listing")
+                }
+            }
+            .navigationTitle("Déposer une annonce")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer", action: { dismiss() }) }
+            }
+            .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
+                if let review {
+                    NavigationStack {
+                        List {
+                            if !photos.isEmpty {
+                                KutanaListingGallery(photos: photos.map(\.jpeg))
+                                    .listRowInsets(.init())
+                            }
+                            Section {
+                                Text(review.p_title).font(.title2.bold())
+                                Text("\(review.p_price_xaf.formatted(.number.locale(Locale(identifier: "fr_FR")))) FCFA")
+                                Text("\(review.p_city) · \(review.p_category)").foregroundStyle(.secondary)
+                                Text(review.p_description)
+                            }
+                            Section { Text("Aperçu de développement. Rien n’a été publié.").font(.footnote) }
+                        }
+                        .navigationTitle("Aperçu")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Modifier") { self.review = nil } } }
+                    }
+                }
+            }
+            .onChange(of: picked) { _, selection in
+                guard !selection.isEmpty else { return }
+                processing = true
+                Task { await importPhotos(selection) }
+            }
+        }
+    }
+
+    private func makeCover(_ id: UUID) {
+        if let index = photos.firstIndex(where: { $0.id == id }) {
+            let chosen = photos.remove(at: index)
+            photos.insert(chosen, at: 0)
+        }
+    }
+
+    private func validate() {
+        do {
+            review = try ListingDraftInput(category: category, title: title, description: description, city: city, price: price)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor private func importPhotos(_ selection: [PhotosPickerItem]) async {
+        defer { picked = []; processing = false }
+        var failed = 0
+        let remaining = KutanaListingPhotoDraft.maximumCount - photos.count
+        for item in selection.prefix(remaining) {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { failed += 1; continue }
+                let photo = try await Task.detached(priority: .userInitiated) { try KutanaListingPhotoDraft(data: data) }.value
+                photos.append(photo)
+            } catch { failed += 1 }
+        }
+        error = failed == 0 ? nil : "Certaines photos n’ont pas pu être ajoutées. Essaie une autre image."
+    }
+}
+
+struct KutanaListingGallery: View {
+    let photos: [Data]
+    @State private var selected = 0
+
+    var body: some View {
+        if !photos.isEmpty {
+            TabView(selection: $selected) {
+                ForEach(photos.indices, id: \.self) { index in
+                    if let image = UIImage(data: photos[index]) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.black)
+                            .accessibilityLabel("Photo \(index + 1) sur \(photos.count)")
+                            .tag(index)
+                    }
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .always : .never))
+            .frame(height: 260)
+        }
+    }
+}
+#endif
