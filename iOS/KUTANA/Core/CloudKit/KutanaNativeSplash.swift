@@ -1,19 +1,21 @@
 #if KUTANA_NATIVE_CANDIDATE
 import SwiftUI
 import UIKit
+import AVFoundation
 
 /// The catalogue remains mounted and keeps its own layout and system tab bar.
 struct KutanaNativeLaunch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var complete = false
+    @State private var interactive = false
 
     var body: some View {
         KutanaCloudPreview()
-            .allowsHitTesting(complete || reduceMotion)
-            .accessibilityHidden(!complete && !reduceMotion)
+            .allowsHitTesting(interactive || complete || reduceMotion)
+            .accessibilityHidden(!interactive && !complete && !reduceMotion)
             .overlay {
                 if !complete && !reduceMotion {
-                    KutanaMarketOpening { complete = true }
+                    KutanaMarketOpening(unlock: { interactive = true }, finish: { complete = true })
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -26,7 +28,13 @@ struct KutanaNativeLaunch: View {
 }
 
 private struct KutanaMarketOpening: View {
+    let unlock: () -> Void
     let finish: () -> Void
+    @State private var taglineOpacity = 0.0
+    @State private var line: CGFloat = 0
+    @State private var lineOpacity = 1.0
+    @State private var loupeAngle = 0.0
+    @State private var loupeOpacity = 0.0
     @State private var word: CGFloat = 0
     @State private var brandOpacity = 1.0
     @State private var lead: CGFloat = 0
@@ -39,15 +47,27 @@ private struct KutanaMarketOpening: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let mark = min(CGFloat(84), size.width * 0.205)
-            let titleY = size.height * 0.628
-            let start = CGPoint(x: size.width * 0.5, y: titleY + 24)
+            let titleY = size.height * 0.635
+            let sloganY = size.height * 0.69
+            let captionSize = min(18, size.width * 0.039)
+            let slogan = "Donnez une seconde vie à vos articles."
+            let measured = (slogan as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: captionSize)]).width
+            let lastLineWidth = min(size.width * 0.93, measured)
+            let lineY = min(size.height * 0.75, sloganY + captionSize * 1.48)
+            let start = CGPoint(x: size.width / 2 + lastLineWidth / 2, y: lineY)
             ZStack {
                 // Cut only the transient overlay, never the underlying native view.
                 ZStack {
                     photo(size)
-                    brand(mark: mark, size: size, titleY: titleY)
+                    brand(size: size, titleY: titleY, sloganY: sloganY, captionSize: captionSize, slogan: slogan)
                         .opacity(brandOpacity)
+                    Path { path in
+                        let left = size.width / 2 - lastLineWidth / 2
+                        path.move(to: CGPoint(x: left, y: lineY))
+                        path.addLine(to: CGPoint(x: left + lastLineWidth, y: lineY))
+                    }
+                    .trim(from: 0, to: line)
+                    .stroke(KutanaTheme.champagne.opacity(0.34 * lineOpacity), style: StrokeStyle(lineWidth: 1.2))
                     if !searchFrame.isNull {
                         RoundedRectangle(cornerRadius: min(searchFrame.height / 2, 22), style: .continuous)
                             .frame(width: searchFrame.width + 2, height: searchFrame.height + 2)
@@ -68,6 +88,14 @@ private struct KutanaMarketOpening: View {
                     edge.trim(from: 0, to: outline)
                         .stroke(KutanaTheme.warmGradient, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .opacity(inkOpacity)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: min(17, searchFrame.height * 0.45), weight: .medium))
+                        .rotationEffect(.degrees(loupeAngle))
+                        .foregroundStyle(KutanaTheme.accent)
+                        .frame(width: 26, height: 24)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+                        .position(x: searchFrame.minX + 19, y: searchFrame.midY)
+                        .opacity(loupeOpacity)
                 }
 
                 KutanaSearchGeometry { frame in
@@ -88,30 +116,19 @@ private struct KutanaMarketOpening: View {
                 .scaledToFill()
                 .frame(width: size.width, height: size.height)
                 .clipped()
-            LinearGradient(stops: [
-                .init(color: .black.opacity(0.23), location: 0),
-                .init(color: .black.opacity(0.07), location: 0.34),
-                .init(color: .black.opacity(0.29), location: 0.62),
-                .init(color: .black.opacity(0.12), location: 1)
-            ], startPoint: .top, endPoint: .bottom)
+            KutanaOpeningFilm()
+                .frame(width: size.width, height: size.height)
+                .clipped()
+
         }
     }
 
-    @ViewBuilder private func brand(mark: CGFloat, size: CGSize, titleY: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: mark * 0.24, style: .continuous)
-            .fill(KutanaTheme.warmGradient)
-            .overlay {
-                // Use the approved original mark silhouette, not a new typeface.
-                Image("KutanaOpeningMark")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(KutanaTheme.ink)
-                    .padding(mark * 0.22)
-            }
-            .frame(width: mark, height: mark)
-            .position(x: size.width / 2, y: titleY - mark * 0.69)
-
+    @ViewBuilder private func brand(size: CGSize, titleY: CGFloat, sloganY: CGFloat, captionSize: CGFloat, slogan: String) -> some View {
+        Image("KutanaYaroOpening")
+            .resizable()
+            .scaledToFit()
+            .frame(width: min(103, size.width * 0.27), height: size.height * 0.082)
+            .position(x: size.width / 2, y: size.height * 0.551)
         Text("KUTANA")
             .font(.system(size: min(33, size.width * 0.078), weight: .bold))
             .tracking(4)
@@ -123,23 +140,52 @@ private struct KutanaMarketOpening: View {
                 }
             }
             .position(x: size.width / 2, y: titleY)
+
+        VStack(spacing: max(1, captionSize * 0.15)) {
+            Text("Explorez les offres d’emploi.")
+            Text(slogan)
+        }
+        .font(.system(size: captionSize, weight: .regular))
+        .foregroundStyle(Color(red: 0.984, green: 0.91, blue: 0.79))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(width: size.width * 0.94)
+        .position(x: size.width / 2, y: sloganY)
+        .opacity(taglineOpacity)
     }
 
     @MainActor private func animate() async {
         do {
             try await Task.sleep(for: .milliseconds(240))
             withAnimation(.easeInOut(duration: 0.82)) { word = 1 }
-            try await Task.sleep(for: .milliseconds(1030))
-            withAnimation(.easeInOut(duration: 0.53)) { lead = 1 }
-            try await Task.sleep(for: .milliseconds(95))
+            try await Task.sleep(for: .milliseconds(150))
+            withAnimation(.linear(duration: 2.9)) { line = 1 }
+            try await Task.sleep(for: .milliseconds(650))
+            withAnimation(.easeOut(duration: 0.25)) { taglineOpacity = 1 }
+            // Keep the full two-line message and a measured reading window.
+            try await Task.sleep(for: .milliseconds(2280))
+            withAnimation(.easeInOut(duration: 0.5)) { lead = 1 }
+            withAnimation(.easeOut(duration: 0.25)) { lineOpacity = 0 }
+            try await Task.sleep(for: .milliseconds(125))
             withAnimation(.easeOut(duration: 0.37)) { brandOpacity = 0 }
-            try await Task.sleep(for: .milliseconds(330))
-            withAnimation(.easeOut(duration: 0.26)) { revealSearch = 1 }
-            withAnimation(.easeInOut(duration: 0.52)) { outline = 1 }
-            withAnimation(.easeInOut(duration: 0.52).delay(0.12)) { curtain = 0 }
-            try await Task.sleep(for: .milliseconds(490))
-            withAnimation(.easeOut(duration: 0.22)) { inkOpacity = 0 }
-            try await Task.sleep(for: .milliseconds(225))
+            try await Task.sleep(for: .milliseconds(300))
+            withAnimation(.easeOut(duration: 0.25)) {
+                revealSearch = 1
+                loupeOpacity = 1
+            }
+            withAnimation(.easeInOut(duration: 1.0)) {
+                outline = 1
+                loupeAngle = 360
+            }
+            withAnimation(.easeInOut(duration: 0.56).delay(0.10)) { curtain = 0 }
+            try await Task.sleep(for: .milliseconds(680))
+            unlock()
+            try await Task.sleep(for: .milliseconds(300))
+            withAnimation(.easeOut(duration: 0.28)) {
+                loupeOpacity = 0
+                inkOpacity = 0
+            }
+            try await Task.sleep(for: .milliseconds(285))
             finish()
         } catch {
             // Overlay disappearance cancels the animation; no delayed callbacks mutate state.
@@ -157,24 +203,55 @@ private struct KutanaSearchStroke: Shape {
         let r = min(box.height / 2, 22)
         let left = CGPoint(x: box.minX + r, y: box.minY + r)
         let right = CGPoint(x: box.maxX - r, y: box.minY + r)
-        let edge = CGPoint(x: box.minX, y: left.y)
+        let edge = CGPoint(x: box.maxX, y: right.y)
         var path = Path()
         if isLead {
-            let gutter = max(5, box.minX - 8)
+            let gutter = min(rect.maxX - 5, box.maxX + 8)
             path.move(to: start)
             path.addCurve(to: edge,
-                          control1: CGPoint(x: gutter, y: start.y + 7),
-                          control2: CGPoint(x: gutter, y: edge.y + 25))
+                          control1: CGPoint(x: gutter, y: start.y - 8),
+                          control2: CGPoint(x: gutter, y: edge.y + 24))
         } else {
             path.move(to: edge)
-            path.addArc(center: left, radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+            path.addArc(center: right, radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+            path.addLine(to: CGPoint(x: left.x, y: box.maxY))
+            path.addArc(center: left, radius: r, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
             path.addLine(to: CGPoint(x: right.x, y: box.minY))
-            path.addArc(center: right, radius: r, startAngle: .degrees(270), endAngle: .degrees(90), clockwise: false)
-            path.addLine(to: CGPoint(x: left.x, y: box.minY + r * 2))
-            path.addArc(center: left, radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+            path.addArc(center: right, radius: r, startAngle: .degrees(270), endAngle: .degrees(360), clockwise: false)
             path.closeSubpath()
         }
         return path
+    }
+}
+
+/// Short, bundled, silent motion plate. The still poster below is visible before
+/// the first decoded frame, on missing media, and if playback cannot start.
+private struct KutanaOpeningFilm: UIViewRepresentable {
+    func makeUIView(context: Context) -> FilmView {
+        let view = FilmView()
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        guard let url = Bundle.main.url(forResource: "KutanaOpeningMarket", withExtension: "mp4") else { return view }
+        let player = AVPlayer(url: url)
+        player.isMuted = true
+        player.actionAtItemEnd = .pause
+        view.video.player = player
+        view.video.videoGravity = .resizeAspectFill
+        player.play()
+        return view
+    }
+
+    func updateUIView(_ view: FilmView, context: Context) {}
+
+    static func dismantleUIView(_ view: FilmView, coordinator: ()) {
+        view.video.player?.pause()
+        view.video.player = nil
+    }
+
+    final class FilmView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var video: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 }
 

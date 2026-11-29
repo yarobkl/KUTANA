@@ -61,6 +61,7 @@ jobs:
           open -a Simulator --args -CurrentDeviceUDID "$device"
           app="$RUNNER_TEMP/kutana-motion-sim/Build/Products/Release-iphonesimulator/KUTANANative.app"
           test -d "$app"
+          test -s "$app/KutanaOpeningMarket.mp4"
           test "$(/usr/libexec/PlistBuddy -c 'Print :UILaunchScreen:UIColorName' "$app/Info.plist")" = 'KutanaLaunchBackground'
           xcrun simctl install "$device" "$app"
           xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
@@ -79,7 +80,7 @@ jobs:
           sleep 5
           kill -0 "$recorder"
           xcrun simctl launch "$device" "$bundle" -kutanaVisualQA -kutanaMarket
-          sleep 6
+          sleep 8
           kill -INT "$recorder"
           wait "$recorder" || true
           test -s "$output/Ouverture-KUTANA.mp4"
@@ -89,13 +90,13 @@ jobs:
             arg=()
             if [[ "$page" != Jobs ]]; then arg=("-kutana$page"); fi
             xcrun simctl launch "$device" "$bundle" -kutanaVisualQA "${arg[@]:-}"
-            sleep 4
+            sleep 6
             xcrun simctl io "$device" screenshot "$output/$page-light.png"
           done
           xcrun simctl terminate "$device" "$bundle"
           xcrun simctl ui "$device" appearance dark
           xcrun simctl launch "$device" "$bundle" -kutanaVisualQA -kutanaMarket
-          sleep 4
+          sleep 6
           xcrun simctl io "$device" screenshot "$output/Market-dark.png"
           xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "KUTANANative" AND (messageType == error OR messageType == fault)' > "$output/launch-diagnostics.txt" || true
       - name: Reject recordings that missed the startup frames
