@@ -25,7 +25,7 @@ struct PersistedSession: Codable {
 
 enum AuthFailure: LocalizedError {
     case invalidEmail, weakPassword, missingName, confirmationRequired, invalidCredentials
-    case badResponse(Int), invalidSession, remoteMessage(String)
+    case badResponse(Int), invalidSession, serviceUnavailable, remoteMessage(String)
     var errorDescription: String? {
         switch self {
         case .invalidEmail: "Saisissez une adresse e-mail valide."
@@ -34,6 +34,7 @@ enum AuthFailure: LocalizedError {
         case .confirmationRequired: "Confirmez votre adresse e-mail avant de vous connecter."
         case .invalidCredentials: "Adresse e-mail ou mot de passe incorrect."
         case .badResponse(let code): "Le serveur a renvoyé une erreur (\(code))."
+        case .serviceUnavailable: "Le service de connexion KUTANA est temporairement indisponible. Réessayez plus tard."
         case .invalidSession: "La session a expiré. Reconnectez-vous."
         case .remoteMessage(let message): message
         }
@@ -81,8 +82,9 @@ actor KutanaAuthService {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 15
         let (data, response) = try await http.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
+        guard let httpResponse = response as? HTTPURLResponse else { throw AuthFailure.invalidSession }
+        if (500...599).contains(httpResponse.statusCode) { throw AuthFailure.serviceUnavailable }
+        guard (200...299).contains(httpResponse.statusCode) else {
             throw AuthFailure.remoteMessage("Impossible de vérifier les connexions externes de KUTANA.")
         }
         let settings = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -153,6 +155,7 @@ actor KutanaAuthService {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await http.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw AuthFailure.invalidSession }
+        if (500...599).contains(response.statusCode) { throw AuthFailure.serviceUnavailable }
         guard (200...299).contains(response.statusCode) else {
             if response.statusCode == 400 || response.statusCode == 401 {
                 let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

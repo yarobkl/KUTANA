@@ -95,7 +95,7 @@ private struct KutanaSplashView: View {
     @State private var letteringProgress: CGFloat = 0
     @State private var subtitleOpacity: Double = 0
     @State private var subtitleOffset: CGFloat = 9
-    private let brandName = "BILOKO’S"
+    private let brandName = "KUTANA"
 
     var body: some View {
         GeometryReader { proxy in
@@ -113,20 +113,14 @@ private struct KutanaSplashView: View {
                     .ignoresSafeArea(edges: .bottom)
 
                 VStack(spacing: 19) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: side * 0.23, style: .continuous)
-                            .fill(KutanaTheme.blue.gradient)
-                        Text("BLK")
-                            .font(.system(size: side * 0.35, weight: .black, design: .rounded))
-                            .tracking(-1.5)
-                            .foregroundStyle(.white)
-                            .minimumScaleFactor(0.8)
-                            .lineLimit(1)
-                    }
-                    .frame(width: side, height: side)
-                    .shadow(color: KutanaTheme.blue.opacity(0.22), radius: 15, x: 0, y: 9)
-                    .offset(y: logoOffset)
-                    .scaleEffect(logoScale)
+                    Image("kutana_mark")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: side * 0.23, style: .continuous))
+                        .shadow(color: KutanaTheme.blue.opacity(0.22), radius: 15, x: 0, y: 9)
+                        .offset(y: logoOffset)
+                        .scaleEffect(logoScale)
 
                     VStack(spacing: 8) {
                         Text(brandName)
@@ -193,7 +187,7 @@ private struct KutanaSplashView: View {
             onFinished()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("BLK. BILOKO’S. Le marché des opportunités.")
+        .accessibilityLabel("KUTANA. Le marché des opportunités.")
     }
 }
 

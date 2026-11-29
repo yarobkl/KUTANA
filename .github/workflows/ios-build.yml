@@ -1,7 +1,7 @@
 name: KUTANA iOS build
 on:
   push:
-    branches: [main, feature/native-premium-motion-20261122]
+    branches: [main, feature/native-premium-motion-20261122, fix/kutana-brand-and-auth-readiness]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -21,7 +21,7 @@ jobs:
             iOS/KUTANA/Core/Domain/Drafts.swift \
             iOS/KUTANA/Core/Networking/Backend.swift \
             iOS/KUTANA/Core/Networking/AuthService.swift \
-            Tests/network_smoke.swift -o /tmp/kutana-network
+            Tests/HTTPBodyFixture.swift Tests/network_smoke.swift -o /tmp/kutana-network
           /tmp/kutana-network
       - name: Draft validation and RPC tests
         run: |

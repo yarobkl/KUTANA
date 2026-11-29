@@ -52,6 +52,35 @@ final class StubProtocol: URLProtocol {
             try await auth.signUp(email: "invalid", password: "secure-password-123", fullName: "Test")
             assertionFailure("Invalid email was accepted")
         } catch AuthFailure.invalidEmail { /* expected */ }
+        StubProtocol.handler = { request in
+            if request.url?.path == "/auth/v1/settings" {
+                return (200, Data(#"{"external":{"apple":true,"google":true}}"#.utf8))
+            }
+            assert(request.url?.path == "/auth/v1/token")
+            let payload = try! JSONSerialization.jsonObject(with: capturedRequestBody(request) ?? Data()) as! [String: String]
+            if request.url?.query == "grant_type=id_token" {
+                assert(payload["provider"] == "apple" && payload["id_token"] == "fake-identity-token" && payload["nonce"] == "fake-nonce")
+            } else {
+                assert(request.url?.query == "grant_type=pkce")
+                assert(payload["auth_code"] == "fake-google-code" && payload["code_verifier"] == "fake-verifier")
+            }
+            return (200, Data(#"{"access_token":"social-token","refresh_token":"social-refresh","expires_in":3600,"token_type":"bearer"}"#.utf8))
+        }
+        let apple = try await auth.signInWithApple(idToken: "fake-identity-token", nonce: "fake-nonce")
+        assert(apple.access_token == "social-token")
+        try await auth.verifySocialProvider("google")
+        let google = try await auth.exchangeGoogleCode("fake-google-code", verifier: "fake-verifier")
+        assert(google.access_token == "social-token")
+
+        StubProtocol.handler = { _ in (503, Data("{}".utf8)) }
+        do {
+            try await auth.verifySocialProvider("google")
+            assertionFailure("Unavailable authentication server was not reported")
+        } catch AuthFailure.serviceUnavailable { /* expected */ }
+        do {
+            _ = try await auth.signInWithApple(idToken: "fake-identity-token", nonce: "fake-nonce")
+            assertionFailure("Unavailable authentication server was not reported")
+        } catch AuthFailure.serviceUnavailable { /* expected */ }
         print("Auth/network smoke tests: OK")
     }
 }
