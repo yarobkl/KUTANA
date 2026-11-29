@@ -25,6 +25,7 @@ struct KutanaReportSheet: View {
                     }
                     Section {
                         Text("Aperçu de développement. Aucun signalement n’a été envoyé.")
+                            .accessibilityIdentifier("kutana-report-not-sent")
                     }
                     Button("Modifier") { self.review = nil }
                 } else {
@@ -35,10 +36,13 @@ struct KutanaReportSheet: View {
                                 Text(value.label).tag(KutanaModerationReport.Reason?.some(value))
                             }
                         }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("kutana-report-reason")
                     }
                     Section("Détails") {
                         TextField("Décris le problème", text: $details, axis: .vertical)
                             .lineLimit(3...6)
+                            .accessibilityIdentifier("kutana-report-details")
                         Text("Ajoute uniquement des informations utiles. N’inclus pas de mot de passe, d’adresse privée ni de conversation complète.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -51,6 +55,7 @@ struct KutanaReportSheet: View {
                         } catch { self.error = true }
                     }
                     .disabled(reason == nil)
+                    .accessibilityIdentifier("kutana-report-review")
                 }
             }
             .navigationTitle(subject == .appProblem ? "Aide" : "Signaler")

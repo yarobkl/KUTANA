@@ -103,6 +103,41 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertFalse(saved.exists)
     }
 
+    func testReportListingShowsPrivatePreviewWithoutSending() {
+        let app = launch(["-kutanaMarket", "-kutanaDetail"])
+        let actions = app.buttons["kutana-detail-actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        actions.tap()
+        let report = app.buttons["Signaler"]
+        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        report.tap()
+        XCTAssertTrue(app.navigationBars["Signaler"].waitForExistence(timeout: 5))
+        let review = app.buttons["kutana-report-review"]
+        XCTAssertFalse(review.isEnabled)
+        let reason = app.descendants(matching: .any)["kutana-report-reason"].firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 5))
+        reason.tap()
+        let option = app.buttons["Information trompeuse"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+        XCTAssertTrue(review.isEnabled)
+        review.tap()
+        XCTAssertTrue(app.staticTexts["kutana-report-not-sent"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Envoyer"].exists)
+    }
+
+    func testAccountHelpIsSeparateFromListingReports() {
+        let app = launch()
+        let account = app.tabBars.buttons["Compte"]
+        XCTAssertTrue(account.waitForExistence(timeout: 8))
+        account.tap()
+        let help = app.buttons["kutana-account-help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        help.tap()
+        XCTAssertTrue(app.navigationBars["Aide"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Envoyer"].exists)
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]
