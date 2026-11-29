@@ -120,7 +120,7 @@ struct KutanaWritingAssistBox: View {
                     suggestion = Suggestion(title: "", body: content)
                 }
             } catch {
-                if !Task.isCancelled { error = true }
+                if !Task.isCancelled { self.error = true }
             }
         }
         #endif
