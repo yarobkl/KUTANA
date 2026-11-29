@@ -6,6 +6,8 @@ on:
       - 'iOS/KUTANA/App/KUTANAApp.swift'
       - 'iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift'
       - 'iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaCatalogueFixtures.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaCloudPreview.swift'
       - '.github/workflows/native-splash-fix-check.yml'
   workflow_dispatch:
 permissions:
