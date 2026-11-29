@@ -64,23 +64,50 @@ jobs:
           xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
           output="$RUNNER_TEMP/kutana-motion-proof"
           mkdir -p "$output"
+          bundle=fr.yaroconsulting.kutana
+          # Wait for the simulator display and window to finish first-time startup.
+          xcrun simctl launch "$device" "$bundle" -kutanaVisualQA -kutanaMarket
+          sleep 5
+          xcrun simctl io "$device" screenshot "$output/settled-before.png"
+          xcrun simctl terminate "$device" "$bundle"
+          sleep 2
           xcrun simctl io "$device" recordVideo --codec h264 "$output/Ouverture-KUTANA.mp4" &
           recorder=$!
           trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
-          sleep 1
+          sleep 5
           kill -0 "$recorder"
-          xcrun simctl launch "$device" fr.yaroconsulting.kutana -kutanaVisualQA -kutanaMarket
-          for index in 1 2 3 4 5; do
-            xcrun simctl io "$device" screenshot "$output/frame-$index.png"
-            sleep 0.2
-          done
-          xcrun simctl spawn "$device" launchctl list | grep -F fr.yaroconsulting.kutana || true
-          xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "KUTANANative" AND (messageType == error OR messageType == fault)' > "$output/launch-diagnostics.txt" || true
-          xcrun simctl io "$device" screenshot "$output/settled.png"
+          xcrun simctl launch "$device" "$bundle" -kutanaVisualQA -kutanaMarket
+          sleep 6
           kill -INT "$recorder"
           wait "$recorder" || true
           test -s "$output/Ouverture-KUTANA.mp4"
+          xcrun simctl io "$device" screenshot "$output/settled.png"
+          xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "KUTANANative" AND (messageType == error OR messageType == fault)' > "$output/launch-diagnostics.txt" || true
+      - name: Reject recordings that missed the startup frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/verify-kutana-video.swift" <<'SWIFT'
+          import AVFoundation
+          import Foundation
+          let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+          guard let track = asset.tracks(withMediaType: .video).first else { exit(1) }
+          let reader = try AVAssetReader(asset: asset)
+          let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+          reader.add(samples)
+          guard reader.startReading() else { exit(1) }
+          var times: [Double] = []
+          while let sample = samples.copyNextSampleBuffer() {
+              times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+          }
+          let sorted = times.sorted()
+          let closePairs = zip(sorted, sorted.dropFirst()).filter { $1 > $0 && $1 - $0 < 0.15 }.count
+          print("Cold-launch recording frames: \(times.count); closely spaced frames: \(closePairs)")
+          guard times.count >= 24, closePairs >= 20, reader.status == .completed else { exit(1) }
+          SWIFT
+          swift "$RUNNER_TEMP/verify-kutana-video.swift" "$RUNNER_TEMP/kutana-motion-proof/Ouverture-KUTANA.mp4"
       - name: Keep the simulator video
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kutana-native-opening-video
