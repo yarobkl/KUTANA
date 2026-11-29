@@ -324,6 +324,20 @@ import UniformTypeIdentifiers
             _ = try KutanaModerationReport.Draft(subject: .appProblem, reason: .technical, details: "  ")
             fatalError("Must describe the technical issue")
         } catch KutanaModerationReport.Rejection.invalidDetails {}
+        let unrelatedConversationReader = KutanaPrivateConversationRead(
+            accountStatus: { .available }, currentUser: { otherAccount },
+            verifiedRead: { _, _ in fatalError("Unexpected fetch for someone outside the conversation") }
+        )
+        do {
+            _ = try await unrelatedConversationReader.recent(outgoingStream, direction: .incoming)
+            fatalError("Non-participant was allowed to read")
+        } catch KutanaPrivateConversationRead.Rejection.wrongAccount {}
+        let incomingMessage = KutanaPrivateConversationRead.decode(privateMessage, for: outgoingStream,
+                                                                     isMine: false, syntheticCreator: appleOpaqueID)
+        precondition(incomingMessage?.text == messageDraft.text && incomingMessage?.isMine == false)
+        precondition(KutanaPrivateConversationRead.decode(privateMessage, for: outgoingStream,
+                                                            isMine: false, syntheticCreator: otherAccount) == nil)
+        precondition(KutanaPrivateConversationRead.decode(privateMessage, for: outgoingStream, isMine: false) == nil)
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
