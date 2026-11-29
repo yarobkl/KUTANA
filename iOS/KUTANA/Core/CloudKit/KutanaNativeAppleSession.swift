@@ -14,6 +14,7 @@ final class KutanaNativeAppleSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .signedOut
+    private(set) var profileKey: String?
     private let keychain = SecureTokenStore()
     private let accountKey = "kutana.native.applesignin"
     private var revision = 0
@@ -22,6 +23,7 @@ final class KutanaNativeAppleSession: ObservableObject {
         let initialRevision = revision
         guard let data = keychain.load(account: accountKey),
               let identifier = String(data: data, encoding: .utf8), !identifier.isEmpty else {
+            profileKey = nil
             state = .signedOut
             return
         }
@@ -30,6 +32,7 @@ final class KutanaNativeAppleSession: ObservableObject {
             guard initialRevision == revision else { return }
             switch result {
             case .authorized:
+                profileKey = KutanaLocalAvatar.key(for: identifier)
                 state = .signedIn
             case .notFound, .revoked, .transferred:
                 signOut()
@@ -51,6 +54,7 @@ final class KutanaNativeAppleSession: ObservableObject {
             }
             revision += 1
             if keychain.save(Data(credential.user.utf8), account: accountKey) == errSecSuccess {
+                profileKey = KutanaLocalAvatar.key(for: credential.user)
                 state = .signedIn
             } else {
                 state = .temporarilyUnavailable
@@ -65,6 +69,7 @@ final class KutanaNativeAppleSession: ObservableObject {
     func signOut() {
         revision += 1
         keychain.remove(account: accountKey)
+        profileKey = nil
         state = .signedOut
     }
 }

@@ -299,6 +299,18 @@ import UniformTypeIdentifiers
             _ = try KutanaPrivateMessage.Draft(text: String(repeating: "x", count: 2001))
             fatalError("Must reject an oversized message")
         } catch KutanaPrivateMessage.Rejection.invalidText {}
+        let avatarDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: avatarDirectory) }
+        let avatars = KutanaLocalAvatar(directory: avatarDirectory)
+        let avatarKey = KutanaLocalAvatar.key(for: "fictional-apple-account")
+        let wrongKey = KutanaLocalAvatar.key(for: "distinct-fictional-apple-account")
+        try avatars.save(photo.thumbnail, for: avatarKey)
+        let savedAvatar = try avatars.load(for: avatarKey)
+        let unrelatedAvatar = try avatars.load(for: wrongKey)
+        precondition(savedAvatar == photo.thumbnail && unrelatedAvatar == nil)
+        try avatars.remove(for: avatarKey)
+        let clearedAvatar = try avatars.load(for: avatarKey)
+        precondition(clearedAvatar == nil)
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

@@ -219,6 +219,12 @@ struct KutanaCloudPreview: View {
                 Section {
                     switch appleSession.state {
                     case .signedIn:
+                        if let key = appleSession.profileKey {
+                            KutanaAvatarEditor(profileKey: key) {
+                                appleSession.state == .signedIn && appleSession.profileKey == key
+                            }
+                            .id(key)
+                        }
                         Label("Connecté avec Apple", systemImage: "checkmark.circle")
                         Button("Déconnecter le compte Apple", action: appleSession.signOut)
                     case .signedOut, .temporarilyUnavailable:
