@@ -33,6 +33,13 @@ jobs:
           xcodebuild -project KUTANA.xcodeproj \
             -scheme KUTANA-Native-Candidate -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/kutana-motion-sim" CODE_SIGNING_ALLOWED=NO build
+      - name: Compile native Release for physical iPhone without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -project KUTANA.xcodeproj \
+            -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO build
       - name: Verify native launch source is selected
         shell: bash
@@ -41,3 +48,32 @@ jobs:
           grep -Fq 'KutanaNativeLaunch()' iOS/KUTANA/App/KUTANAApp.swift
           grep -Fq 'KutanaCloudPreview()' iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
           grep -Fq 'KUTANA_NATIVE_CANDIDATE' iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+      - name: Record the actual native cold launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
+          if ! xcrun simctl boot "$device"; then xcrun simctl list devices booted -j | grep -F "$device"; fi
+          xcrun simctl bootstatus "$device" -b
+          app="$RUNNER_TEMP/kutana-motion-sim/Build/Products/Release-iphonesimulator/KUTANANative.app"
+          test -d "$app"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
+          output="$RUNNER_TEMP/kutana-motion-proof"
+          mkdir -p "$output"
+          xcrun simctl io "$device" recordVideo --codec h264 "$output/Ouverture-KUTANA.mp4" &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
+          sleep 1
+          kill -0 "$recorder"
+          xcrun simctl launch "$device" fr.yaroconsulting.kutana
+          sleep 3
+          kill -INT "$recorder"
+          wait "$recorder" || true
+          test -s "$output/Ouverture-KUTANA.mp4"
+      - name: Keep the simulator video
+        uses: actions/upload-artifact@v4
+        with:
+          name: kutana-native-opening-video
+          path: ${{ runner.temp }}/kutana-motion-proof/Ouverture-KUTANA.mp4
+          if-no-files-found: error
