@@ -264,6 +264,12 @@ struct KutanaCloudPreview: View {
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
                 Section {
+                    NavigationLink {
+                        KutanaAlertPreferences()
+                    } label: { Label("Notifications", systemImage: "bell") }
+                    .accessibilityIdentifier("kutana-notification-settings")
+                }
+                Section {
                     Button { reportSheet = .init(subject: .appProblem) } label: {
                         Label("Aide", systemImage: "questionmark.circle")
                     }

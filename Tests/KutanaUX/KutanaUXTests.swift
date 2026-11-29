@@ -166,6 +166,20 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Relancer ma candidature"].waitForExistence(timeout: 5))
     }
 
+    func testNotificationPreferencesExposesSeparateTopics() {
+        let app = launch()
+        let account = app.tabBars.buttons["Compte"]
+        XCTAssertTrue(account.waitForExistence(timeout: 8))
+        account.tap()
+        let preferences = app.descendants(matching: .any)["kutana-notification-settings"].firstMatch
+        XCTAssertTrue(preferences.waitForExistence(timeout: 5))
+        preferences.tap()
+        XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Messages privés"].exists)
+        XCTAssertTrue(app.switches["Candidatures"].exists)
+        XCTAssertTrue(app.switches["Confirmations de vente"].exists)
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]

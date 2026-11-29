@@ -425,6 +425,12 @@ import UniformTypeIdentifiers
         let after = KutanaFeaturedRotation.select(featuredSources, history: featured, now: now.addingTimeInterval(3 * 86_400))
         let priorFeaturedSellers = Set(featured.map(\.seller))
         precondition(after.allSatisfy { !priorFeaturedSellers.contains($0.seller) })
+        let newAlert = KutanaAlertPolicy.Event(id: UUID(), topic: .messages)
+        precondition(KutanaAlertPolicy.preview(for: newAlert, systemAllowsAlerts: false, selectedTopics: [.messages]) == nil)
+        precondition(KutanaAlertPolicy.preview(for: newAlert, systemAllowsAlerts: true, selectedTopics: [.sales]) == nil)
+        let alert = KutanaAlertPolicy.preview(for: newAlert, systemAllowsAlerts: true, selectedTopics: [.messages])
+        precondition(alert?.body == "Tu as un nouveau message.")
+        precondition(Set(alert?.localPayload.keys.map { $0 } ?? []) == Set(["topic", "event"]))
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
