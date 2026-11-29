@@ -14,3 +14,10 @@ La branche est un chantier de migration, pas une version distribuable. Le catalo
 2. Obtenir une sauvegarde autorisée de la source existante, fichiers compris. Le projet historique est inactif ; sans export ou sauvegarde récupérable, aucune affirmation de migration ou de conservation complète. Ne pas remplacer les données historiques par du contenu de démonstration.
 3. Valider la correspondance d'identité, migrer les publications et les photos avec inventaire et contrôles d'intégrité, puis les éléments privés avec validation à deux comptes. Ne pas mettre de CV, de messages, de fichiers de migration ou de clés dans GitHub.
 4. Vérifier lecture sans compte, écriture iCloud, droits de modification, expiration, candidature et messagerie, notifications, et migration/reprise sur erreur. Prévoir une bascule réversible et conserver la source non modifiée jusqu'à validation. Aucun envoi App Store dans ce chantier.
+
+
+## Prototype natif vérifiable indépendamment
+
+Le bouton Apple du mode Debug utilise AuthenticationServices et conserve uniquement l’identifiant opaque dans le trousseau local. La session Apple et l’état du compte iCloud restent deux contrôles distincts ; ils ne donnent pas accès aux anciennes données par simple correspondance d’e-mail. Les tests avec des enregistrements fictifs vérifient que les zones privées sont disjointes et que les liens publics restent désactivés. L’écran ne crée ni n’envoie aucune invitation réelle.
+
+Pour préserver les droits d’édition, le projet de messagerie utilise deux flux sortants en lecture seule pour leur destinataire au lieu de donner l’écriture aux deux comptes sur une zone commune. Un CV a son propre partage en lecture seule. Les vrais échanges, les permissions et le retrait d’accès restent à tester avec plusieurs comptes avant toute mise en ligne. Aucune donnée privée n’est utilisée dans le simulateur.

@@ -1,8 +1,10 @@
 #if DEBUG
 import SwiftUI
+import AuthenticationServices
 
 /// Explicit development-only preview. Never selected by a distributed build.
 struct KutanaCloudPreview: View {
+    @StateObject private var appleSession = KutanaNativeAppleSession()
     @State private var jobs: [JobRecord] = []
     @State private var listings: [ListingRecord] = []
     @State private var status = "Chargement du catalogue…"
@@ -13,7 +15,19 @@ struct KutanaCloudPreview: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { Text(status).font(.footnote) }
+                Section {
+                    Text(status).font(.footnote)
+                    switch appleSession.state {
+                    case .signedIn:
+                        Button("Déconnecter le compte Apple", action: appleSession.signOut)
+                    case .signedOut, .temporarilyUnavailable:
+                        SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
+                            .frame(height: 44)
+                        if appleSession.state == .temporarilyUnavailable {
+                            Text("Connexion Apple temporairement indisponible.").font(.footnote)
+                        }
+                    }
+                }
                 Section("Offres d’emploi") {
                     ForEach(jobs) { job in
                         VStack(alignment: .leading) { Text(job.title).font(.headline); Text(job.company) }
@@ -28,6 +42,10 @@ struct KutanaCloudPreview: View {
             .navigationTitle("KUTANA")
             .refreshable { await load() }
             .task { await load() }
+            .task { await appleSession.restore() }
+            .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+                appleSession.signOut()
+            }
         }
     }
 

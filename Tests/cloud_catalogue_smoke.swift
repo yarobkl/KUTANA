@@ -41,6 +41,19 @@ import Foundation
         job["publishedAt"] = now as CKRecordValue
         let offer = try KutanaCloudDecoding.job(job)
         precondition(offer.id == jobID && offer.author_id == owner)
+        let thread = UUID()
+        let outgoingZone = KutanaPrivateCloud.makeZone(kind: .outgoingConversation, id: thread)
+        let cvZone = KutanaPrivateCloud.makeZone(kind: .applicationCV, id: thread)
+        let separateRecipientZone = KutanaPrivateCloud.makeZone(kind: .outgoingConversation, id: UUID())
+        precondition(outgoingZone.zoneID != cvZone.zoneID)
+        precondition(outgoingZone.zoneID != separateRecipientZone.zoneID)
+        for (kind, zone) in [(KutanaPrivateCloud.Kind.outgoingConversation, outgoingZone), (.applicationCV, cvZone)] {
+            let root = KutanaPrivateCloud.makeRoot(kind: kind, id: thread, zone: zone)
+            let share = KutanaPrivateCloud.makePrivateShare(for: root)
+            precondition(share.publicPermission == .none)
+            precondition(root.recordID.zoneID == zone.zoneID)
+            precondition(root.allKeys().isEmpty)
+        }
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
