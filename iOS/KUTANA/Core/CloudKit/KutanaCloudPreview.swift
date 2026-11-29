@@ -81,7 +81,7 @@ struct KutanaCloudPreview: View {
     private enum Tab: Hashable { case jobs, market, favorites, account }
 
     init() {
-        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-kutanaVisualQA") {
             catalogue = nil
@@ -98,7 +98,11 @@ struct KutanaCloudPreview: View {
         #endif
         catalogue = KutanaCloudCatalogue()
         identity = KutanaCloudIdentity()
+        #if KUTANA_NATIVE_CANDIDATE
+        _tab = State(initialValue: .market)
+        #else
         _tab = State(initialValue: .jobs)
+        #endif
     }
 
     private var listingPublication: KutanaListingSubmission? {
@@ -618,7 +622,7 @@ struct KutanaCloudPreview: View {
     #endif
 
     private func fixtureContact(job: JobRecord) -> KutanaContactPolicy.Target? {
-        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-kutanaVisualQA"), args.contains("-kutanaAppliedContact") {
             let member = UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 97))
@@ -631,7 +635,7 @@ struct KutanaCloudPreview: View {
     }
 
     private func fixtureContact(listing: ListingRecord) -> KutanaContactPolicy.Target? {
-        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-kutanaVisualQA"), args.contains("-kutanaListingContact") {
             let member = UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 97))
@@ -790,7 +794,7 @@ struct KutanaCloudPreview: View {
 
     @MainActor private func loadJobs(more: Bool = false) async {
         guard let catalogue else {
-            #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+            #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
             jobs = KutanaCatalogueFixtures.jobs
             jobState = .ready
             if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = jobs.first?.id {
@@ -832,7 +836,7 @@ struct KutanaCloudPreview: View {
 
     @MainActor private func loadListings(more: Bool = false) async {
         guard let catalogue else {
-            #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+            #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
             listings = KutanaCatalogueFixtures.listings
             marketState = .ready
             if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = listings.first?.id {
@@ -876,7 +880,7 @@ struct KutanaCloudPreview: View {
         bookmarkLoading = true
         defer { if !Task.isCancelled { bookmarkLoading = false } }
         guard let catalogue else {
-            #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+            #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
             savedJobRows = KutanaCatalogueFixtures.jobs.filter { bookmarkIDs(savedJobs).contains($0.id.uuidString) }
             savedListingRows = KutanaCatalogueFixtures.listings.filter { bookmarkIDs(savedListings).contains($0.id.uuidString) }
             #endif

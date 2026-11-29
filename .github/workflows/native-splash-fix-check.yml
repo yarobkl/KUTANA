@@ -1,0 +1,118 @@
+name: KUTANA native splash fix verification
+on:
+  push:
+    branches: [fix/native-splash-writing-20261129]
+    paths:
+      - 'project.yml'
+      - 'iOS/KUTANA/Resources/Assets.xcassets/KutanaLaunchBackground.colorset/**'
+      - 'iOS/KUTANA/App/KUTANAApp.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaCatalogueFixtures.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaCloudPreview.swift'
+      - '.github/workflows/native-splash-fix-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-candidate:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Validate Swift source parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -frontend -parse iOS/KUTANA/App/KUTANAApp.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift
+      - name: Compile signed-candidate source without distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project KUTANA.xcodeproj \
+            -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/kutana-motion-sim" CODE_SIGNING_ALLOWED=NO build
+      - name: Compile native Release for physical iPhone without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -project KUTANA.xcodeproj \
+            -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Verify native launch source is selected
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'KutanaNativeLaunch()' iOS/KUTANA/App/KUTANAApp.swift
+          grep -Fq 'KutanaCloudPreview()' iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+          grep -Fq 'KUTANA_NATIVE_CANDIDATE' iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+      - name: Record the actual native cold launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
+          if ! xcrun simctl boot "$device"; then xcrun simctl list devices booted -j | grep -F "$device"; fi
+          xcrun simctl bootstatus "$device" -b
+          open -a Simulator --args -CurrentDeviceUDID "$device"
+          app="$RUNNER_TEMP/kutana-motion-sim/Build/Products/Release-iphonesimulator/KUTANANative.app"
+          test -d "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UILaunchScreen:UIColorName' "$app/Info.plist")" = 'KutanaLaunchBackground'
+          xcrun simctl install "$device" "$app"
+          xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
+          output="$RUNNER_TEMP/kutana-motion-proof"
+          mkdir -p "$output"
+          bundle=fr.yaroconsulting.kutana
+          # Wait for the simulator display and window to finish first-time startup.
+          xcrun simctl launch "$device" "$bundle" -kutanaVisualQA -kutanaMarket
+          sleep 5
+          xcrun simctl io "$device" screenshot "$output/settled-before.png"
+          xcrun simctl terminate "$device" "$bundle"
+          sleep 2
+          xcrun simctl io "$device" recordVideo --codec h264 "$output/Ouverture-KUTANA.mp4" &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
+          sleep 5
+          kill -0 "$recorder"
+          xcrun simctl launch "$device" "$bundle" -kutanaVisualQA -kutanaMarket
+          sleep 6
+          kill -INT "$recorder"
+          wait "$recorder" || true
+          test -s "$output/Ouverture-KUTANA.mp4"
+          xcrun simctl io "$device" screenshot "$output/settled.png"
+          xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "KUTANANative" AND (messageType == error OR messageType == fault)' > "$output/launch-diagnostics.txt" || true
+      - name: Reject recordings that missed the startup frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/verify-kutana-video.swift" <<'SWIFT'
+          import AVFoundation
+          import Foundation
+          let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+          guard let track = asset.tracks(withMediaType: .video).first else { exit(1) }
+          let reader = try AVAssetReader(asset: asset)
+          let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+          reader.add(samples)
+          guard reader.startReading() else { exit(1) }
+          var times: [Double] = []
+          while let sample = samples.copyNextSampleBuffer() {
+              times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+          }
+          let sorted = times.sorted()
+          let closePairs = zip(sorted, sorted.dropFirst()).filter { pair in pair.1 > pair.0 && pair.1 - pair.0 < 0.15 }.count
+          print("Cold-launch recording frames: \(times.count); closely spaced frames: \(closePairs)")
+          guard times.count >= 24, closePairs >= 20, reader.status == .completed else { exit(1) }
+          SWIFT
+          swift "$RUNNER_TEMP/verify-kutana-video.swift" "$RUNNER_TEMP/kutana-motion-proof/Ouverture-KUTANA.mp4"
+      - name: Keep the simulator video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kutana-native-opening-video
+          path: ${{ runner.temp }}/kutana-motion-proof/
+          if-no-files-found: error

@@ -1,4 +1,4 @@
-#if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+#if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
 import Foundation
 
 /// These are fictional examples, never compiled into a device build.
