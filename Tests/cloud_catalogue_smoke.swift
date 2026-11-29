@@ -338,6 +338,31 @@ import UniformTypeIdentifiers
         precondition(KutanaPrivateConversationRead.decode(privateMessage, for: outgoingStream,
                                                             isMine: false, syntheticCreator: otherAccount) == nil)
         precondition(KutanaPrivateConversationRead.decode(privateMessage, for: outgoingStream, isMine: false) == nil)
+        let messageReview = KutanaPrivateConversationWrite.Review(draft: messageDraft, stream: outgoingStream, sentAt: now)
+        let writeMessage = KutanaPrivateConversationWrite(
+            accountStatus: { .available }, currentUser: { appleOpaqueID },
+            verifiedWrite: { record, reviewedStream in
+                precondition(record.parent?.recordID == reviewedStream.rootID)
+                precondition(reviewedStream.recipientID == participantID)
+                precondition(record["body"] as? String == messageDraft.text)
+                precondition(record.recordChangeTag == nil)
+                return .init(id: record.recordID, creator: appleOpaqueID)
+            }
+        )
+        do {
+            _ = try await writeMessage.send(messageReview, confirmed: false)
+            fatalError("Must require explicit user confirmation for a private send")
+        } catch KutanaPrivateMessage.Rejection.notConfirmed {}
+        let sentFixtureID = try await writeMessage.send(messageReview, confirmed: true)
+        precondition(sentFixtureID == messageDraft.id)
+        let invalidWriter = KutanaPrivateConversationWrite(
+            accountStatus: { .available }, currentUser: { participantID },
+            verifiedWrite: { _, _ in fatalError("A reader may not write to the sender's zone") }
+        )
+        do {
+            _ = try await invalidWriter.send(messageReview, confirmed: true)
+            fatalError("A reader must not be able to write")
+        } catch KutanaPrivateMessage.Rejection.wrongParticipant {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
