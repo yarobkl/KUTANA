@@ -2,23 +2,120 @@
 import SwiftUI
 import AuthenticationServices
 
-/// Explicit development-only preview. Never selected by a distributed build.
+/// Development catalogue. No legacy backend, private data or demo records
+/// are loaded. Publication and invitations remain disconnected from this UI.
 struct KutanaCloudPreview: View {
     @StateObject private var appleSession = KutanaNativeAppleSession()
     @State private var jobs: [JobRecord] = []
     @State private var listings: [ListingRecord] = []
-    @State private var status = "Chargement du catalogue…"
-    @State private var loading = false
+    @State private var status = "Vérification du compte iCloud…"
+    @State private var jobState = CatalogueState.loading
+    @State private var marketState = CatalogueState.loading
+    @State private var jobSearch = ""
+    @State private var marketSearch = ""
+    @State private var contract: String?
+    @State private var category: String?
     private let catalogue = KutanaCloudCatalogue()
     private let identity = KutanaCloudIdentity()
 
+    private enum CatalogueState: Equatable { case loading, ready, unavailable }
+
     var body: some View {
+        TabView {
+            jobsTab.tabItem { Label("Emploi", systemImage: "briefcase") }
+            marketTab.tabItem { Label("Annonces", systemImage: "tag") }
+            accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }
+        }
+        .task { await refreshIdentity() }
+        .task { await appleSession.restore() }
+        .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+            appleSession.signOut()
+        }
+    }
+
+    private var jobsTab: some View {
+        NavigationStack {
+            List {
+                let visible = jobs.filter {
+                    $0.contract_type == (contract ?? $0.contract_type)
+                        && matches(jobSearch, [$0.title, $0.company, $0.city])
+                }
+                if jobState == .ready && !visible.isEmpty {
+                    Section("Offres récentes") {
+                        ForEach(visible) { job in
+                            NavigationLink {
+                                detail(title: job.title, subtitle: job.company,
+                                       label: job.contract_type, city: job.city,
+                                       description: job.description, heading: "L’offre")
+                            } label: {
+                                row(title: job.title, subtitle: job.company,
+                                    city: job.city, label: job.contract_type, icon: "briefcase")
+                            }
+                        }
+                    }
+                } else {
+                    catalogueStatus(jobState, filtered: !jobSearch.isEmpty || contract != nil,
+                                    emptyTitle: "Aucune offre pour le moment", icon: "briefcase",
+                                    retry: loadJobs)
+                }
+            }
+            .navigationTitle("Emploi")
+            .searchable(text: $jobSearch, prompt: "Métier, entreprise ou ville")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    filterMenu("Type de contrat", selection: $contract, values: jobs.map(\.contract_type))
+                }
+            }
+            .refreshable { await loadJobs() }
+            .task { if jobState == .loading { await loadJobs() } }
+        }
+    }
+
+    private var marketTab: some View {
+        NavigationStack {
+            List {
+                let visible = listings.filter {
+                    $0.category == (category ?? $0.category)
+                        && matches(marketSearch, [$0.title, $0.category, $0.city])
+                }
+                if marketState == .ready && !visible.isEmpty {
+                    Section("Annonces récentes") {
+                        ForEach(visible) { item in
+                            NavigationLink {
+                                detail(title: item.title, subtitle: price(item.price_xaf),
+                                       label: item.category, city: item.city,
+                                       description: item.description, heading: "Description")
+                            } label: {
+                                row(title: item.title, subtitle: price(item.price_xaf),
+                                    city: item.city, label: item.category, icon: "tag")
+                            }
+                        }
+                    }
+                } else {
+                    catalogueStatus(marketState, filtered: !marketSearch.isEmpty || category != nil,
+                                    emptyTitle: "Aucune annonce pour le moment", icon: "tag",
+                                    retry: loadListings)
+                }
+            }
+            .navigationTitle("Annonces")
+            .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    filterMenu("Catégorie", selection: $category, values: listings.map(\.category))
+                }
+            }
+            .refreshable { await loadListings() }
+            .task { if marketState == .loading { await loadListings() } }
+        }
+    }
+
+    private var accountTab: some View {
         NavigationStack {
             List {
                 Section {
-                    Text(status).font(.footnote)
                     switch appleSession.state {
                     case .signedIn:
+                        Label("Connecté avec Apple", systemImage: "checkmark.circle")
                         Button("Déconnecter le compte Apple", action: appleSession.signOut)
                     case .signedOut, .temporarilyUnavailable:
                         SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
@@ -27,45 +124,127 @@ struct KutanaCloudPreview: View {
                             Text("Connexion Apple temporairement indisponible.").font(.footnote)
                         }
                     }
+                } footer: {
+                    Text("Les offres et les annonces peuvent être consultées sans connexion.")
                 }
-                Section("Offres d’emploi") {
-                    ForEach(jobs) { job in
-                        VStack(alignment: .leading) { Text(job.title).font(.headline); Text(job.company) }
-                    }
+                Section("iCloud") { Text(status).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Compte")
+            .refreshable { await refreshIdentity() }
+        }
+    }
+
+    private func row(title: String, subtitle: String, city: String, label: String, icon: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(Color.accentColor)
+                .padding(10)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.subheadline)
+                Text("\(city) · \(label)").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func detail(title: String, subtitle: String, label: String, city: String,
+                        description: String, heading: String) -> some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    Text(subtitle).font(.headline)
+                    Label(city, systemImage: "mappin").foregroundStyle(.secondary)
+                    Text(label).font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section("Annonces") {
-                    ForEach(listings) { listing in
-                        VStack(alignment: .leading) { Text(listing.title).font(.headline); Text(listing.city) }
-                    }
+                .padding(.vertical, 8)
+            }
+            Section(heading) { Text(description).textSelection(.enabled) }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func filterMenu(_ name: String, selection: Binding<String?>, values: [String]) -> some View {
+        Menu {
+            Picker(name, selection: selection) {
+                Text("Tous").tag(String?.none)
+                ForEach(Array(Set(values)).sorted(), id: \.self) { value in
+                    Text(value).tag(String?.some(value))
                 }
             }
-            .navigationTitle("KUTANA")
-            .refreshable { await load() }
-            .task { await load() }
-            .task { await appleSession.restore() }
-            .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
-                appleSession.signOut()
+        } label: {
+            Label("Filtrer", systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .accessibilityLabel(name)
+        .accessibilityValue(selection.wrappedValue ?? "Tous")
+    }
+
+    @ViewBuilder
+    private func catalogueStatus(_ state: CatalogueState, filtered: Bool, emptyTitle: String, icon: String,
+                                 retry: @escaping @MainActor () async -> Void) -> some View {
+        switch state {
+        case .loading:
+            ProgressView("Chargement…")
+        case .unavailable:
+            ContentUnavailableView {
+                Label("Catalogue indisponible", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text("Impossible de charger les dernières publications.")
+            } actions: {
+                Button("Réessayer") { Task { await retry() } }
+            }
+        case .ready:
+            if filtered {
+                ContentUnavailableView("Aucun résultat dans les publications chargées", systemImage: "magnifyingglass")
+            } else {
+                ContentUnavailableView(emptyTitle, systemImage: icon)
             }
         }
     }
 
-    @MainActor private func load() async {
-        guard !loading else { return }
-        loading = true
-        defer { loading = false }
+    private func matches(_ query: String, _ values: [String]) -> Bool {
+        let words = query.split(whereSeparator: { $0.isWhitespace })
+        return words.allSatisfy { word in
+            values.contains { $0.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
+
+    private func price(_ amount: Int64) -> String {
+        "\(amount.formatted(.number.locale(Locale(identifier: "fr_CG")))) FCFA"
+    }
+
+    @MainActor private func loadJobs() async {
         do {
-            async let availableJobs = catalogue.publishedJobs()
-            async let availableListings = catalogue.publishedListings()
-            let (newJobs, newListings) = try await (availableJobs, availableListings)
-            jobs = newJobs
-            listings = newListings
-            switch try? await identity.access() {
-            case .accountAvailable?: status = "Catalogue CloudKit · iCloud disponible"
-            case .browseOnly?: status = "Catalogue CloudKit · consultation sans compte"
-            default: status = "Catalogue CloudKit · état du compte iCloud indisponible"
-            }
+            jobs = try await catalogue.publishedJobs(limit: 50)
+            if let contract, !jobs.contains(where: { $0.contract_type == contract }) { self.contract = nil }
+            jobState = .ready
+        } catch is CancellationError {
+            // Tab changes are not catalogue errors.
         } catch {
-            status = "Le catalogue de développement ne peut pas être chargé."
+            if !Task.isCancelled && jobs.isEmpty { jobState = .unavailable }
+        }
+    }
+
+    @MainActor private func loadListings() async {
+        do {
+            listings = try await catalogue.publishedListings(limit: 50)
+            if let category, !listings.contains(where: { $0.category == category }) { self.category = nil }
+            marketState = .ready
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled && listings.isEmpty { marketState = .unavailable }
+        }
+    }
+
+    @MainActor private func refreshIdentity() async {
+        switch try? await identity.access() {
+        case .accountAvailable?: status = "Compte iCloud disponible"
+        case .browseOnly?: status = "Consultation sans compte iCloud"
+        default: status = "État du compte iCloud indisponible"
         }
     }
 }
