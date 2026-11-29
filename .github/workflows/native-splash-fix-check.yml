@@ -55,6 +55,7 @@ jobs:
           device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
           if ! xcrun simctl boot "$device"; then xcrun simctl list devices booted -j | grep -F "$device"; fi
           xcrun simctl bootstatus "$device" -b
+          open -a Simulator --args -CurrentDeviceUDID "$device"
           app="$RUNNER_TEMP/kutana-motion-sim/Build/Products/Release-iphonesimulator/KUTANANative.app"
           test -d "$app"
           xcrun simctl install "$device" "$app"
@@ -66,8 +67,14 @@ jobs:
           trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
           sleep 1
           kill -0 "$recorder"
-          xcrun simctl launch "$device" fr.yaroconsulting.kutana
-          sleep 3
+          xcrun simctl launch "$device" fr.yaroconsulting.kutana &
+          launcher=$!
+          for index in {01..12}; do
+            xcrun simctl io "$device" screenshot "$output/frame-$index.png"
+            sleep 0.12
+          done
+          wait "$launcher"
+          xcrun simctl io "$device" screenshot "$output/settled.png"
           kill -INT "$recorder"
           wait "$recorder" || true
           test -s "$output/Ouverture-KUTANA.mp4"
@@ -75,5 +82,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kutana-native-opening-video
-          path: ${{ runner.temp }}/kutana-motion-proof/Ouverture-KUTANA.mp4
+          path: ${{ runner.temp }}/kutana-motion-proof/
           if-no-files-found: error
