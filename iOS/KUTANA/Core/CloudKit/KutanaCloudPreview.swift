@@ -34,10 +34,11 @@ struct KutanaCloudPreview: View {
     @State private var savedJobRows: [JobRecord] = []
     @State private var savedListingRows: [ListingRecord] = []
     @State private var bookmarkLoadError = false
+    @State private var bookmarkLoading = true
     @State private var tab: Tab
     private let catalogue: KutanaCloudCatalogue?
     private let identity: KutanaCloudIdentity?
-    private enum Tab: Hashable { case jobs, market, account }
+    private enum Tab: Hashable { case jobs, market, favorites, account }
 
     init() {
         #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
@@ -45,7 +46,11 @@ struct KutanaCloudPreview: View {
         if arguments.contains("-kutanaVisualQA") {
             catalogue = nil
             identity = nil
-            _tab = State(initialValue: arguments.contains("-kutanaMarket") ? .market : .jobs)
+            if arguments.contains("-kutanaFavorites") {
+                _tab = State(initialValue: .favorites)
+            } else {
+                _tab = State(initialValue: arguments.contains("-kutanaMarket") ? .market : .jobs)
+            }
             return
         }
         #endif
@@ -63,6 +68,7 @@ struct KutanaCloudPreview: View {
         TabView(selection: $tab) {
             jobsTab.tabItem { Label("Emploi", systemImage: "briefcase") }.tag(Tab.jobs)
             marketTab.tabItem { Label("Annonces", systemImage: "tag") }.tag(Tab.market)
+            favoritesTab.tabItem { Label("Favoris", systemImage: "bookmark") }.tag(Tab.favorites)
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
         .task { await refreshIdentity() }
@@ -86,11 +92,14 @@ struct KutanaCloudPreview: View {
                 if jobState == .ready && !visible.isEmpty {
                     Section("Offres récentes") {
                         ForEach(visible) { job in
-                            NavigationLink(value: job.id) {
-                                row(title: job.title, subtitle: job.company,
-                                    city: job.city, label: job.contract_type, icon: "briefcase")
+                            HStack(spacing: 6) {
+                                NavigationLink(value: job.id) {
+                                    row(title: job.title, subtitle: job.company,
+                                        city: job.city, label: job.contract_type, icon: "briefcase")
+                                }
+                                .accessibilityIdentifier("kutana-job-\(job.id.uuidString)")
+                                bookmarkControl(id: job.id, bookmarks: $savedJobs, title: job.title)
                             }
-                            .accessibilityIdentifier("kutana-job-\(job.id.uuidString)")
                         }
                     }
                 } else {
@@ -147,11 +156,14 @@ struct KutanaCloudPreview: View {
                 if marketState == .ready && !visible.isEmpty {
                     Section("Annonces récentes") {
                         ForEach(visible) { item in
-                            NavigationLink(value: item.id) {
-                                row(title: item.title, subtitle: price(item.price_xaf),
-                                    city: item.city, label: item.category,
-                                    icon: categorySymbol(item.category), isMarket: true,
-                                    coverID: item.photo_count.map { $0 > 0 } == true ? item.id : nil)
+                            HStack(spacing: 6) {
+                                NavigationLink(value: item.id) {
+                                    row(title: item.title, subtitle: price(item.price_xaf),
+                                        city: item.city, label: item.category,
+                                        icon: categorySymbol(item.category), isMarket: true,
+                                        coverID: item.photo_count.map { $0 > 0 } == true ? item.id : nil)
+                                }
+                                bookmarkControl(id: item.id, bookmarks: $savedListings, title: item.title)
                             }
                         }
                     }
@@ -220,6 +232,15 @@ struct KutanaCloudPreview: View {
                     Text("Les offres et les annonces peuvent être consultées sans connexion.")
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Compte")
+            .refreshable { await refreshIdentity() }
+        }
+    }
+
+    private var favoritesTab: some View {
+        NavigationStack {
+            List {
                 Section {
                     let jobIDs = bookmarkIDs(savedJobs)
                     let listingIDs = bookmarkIDs(savedListings)
@@ -246,6 +267,8 @@ struct KutanaCloudPreview: View {
                     if bookmarkLoadError {
                         Text("Impossible de rafraîchir les favoris pour le moment.")
                             .font(.footnote).foregroundStyle(.secondary)
+                    } else if bookmarkLoading && visibleJobs.count + visibleListings.count < jobIDs.count + listingIDs.count {
+                        ProgressView("Chargement des favoris…")
                     } else if visibleJobs.count + visibleListings.count < jobIDs.count + listingIDs.count {
                         Text("Certains favoris ne sont plus disponibles.")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -254,10 +277,31 @@ struct KutanaCloudPreview: View {
                     Text("Favoris sur cet iPhone")
                 }
             }
-            .navigationTitle("Compte")
-            .refreshable { await refreshIdentity(); await reloadBookmarks() }
+            .navigationTitle("Favoris")
+            .refreshable { await reloadBookmarks() }
             .task(id: [savedJobs, savedListings]) { await reloadBookmarks() }
         }
+    }
+
+    private func bookmarkControl(id: UUID, bookmarks: Binding<String>, title: String) -> some View {
+        let active = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
+        return Button { toggleBookmark(id: id, in: bookmarks) } label: {
+            Image(systemName: active ? "bookmark.fill" : "bookmark")
+                .font(.body.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .sensoryFeedback(.selection, trigger: active)
+        .accessibilityLabel(active ? "Retirer \(title) des favoris" : "Enregistrer \(title) en favori")
+        .accessibilityIdentifier("kutana-quick-favorite-\(id.uuidString)")
+    }
+
+    private func toggleBookmark(id: UUID, in bookmarks: Binding<String>) {
+        let key = id.uuidString
+        var current = bookmarkIDs(bookmarks.wrappedValue)
+        if !current.insert(key).inserted { current.remove(key) }
+        bookmarks.wrappedValue = current.sorted().joined(separator: ",")
     }
 
     private func catalogueControls(items: [String], selection: Binding<String?>,
@@ -356,10 +400,7 @@ struct KutanaCloudPreview: View {
         }
         .safeAreaInset(edge: .bottom) {
             Button {
-                let key = id.uuidString
-                var current = bookmarkIDs(bookmarks.wrappedValue)
-                if !current.insert(key).inserted { current.remove(key) }
-                bookmarks.wrappedValue = current.sorted().joined(separator: ",")
+                toggleBookmark(id: id, in: bookmarks)
             } label: {
                 Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
                       systemImage: bookmarked ? "bookmark.fill" : "bookmark")
@@ -523,7 +564,15 @@ struct KutanaCloudPreview: View {
     }
 
     @MainActor private func reloadBookmarks() async {
-        guard let catalogue else { return }
+        bookmarkLoading = true
+        defer { if !Task.isCancelled { bookmarkLoading = false } }
+        guard let catalogue else {
+            #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+            savedJobRows = KutanaCatalogueFixtures.jobs.filter { bookmarkIDs(savedJobs).contains($0.id.uuidString) }
+            savedListingRows = KutanaCatalogueFixtures.listings.filter { bookmarkIDs(savedListings).contains($0.id.uuidString) }
+            #endif
+            return
+        }
         do {
             let jobIDs = bookmarkIDs(savedJobs).compactMap(UUID.init(uuidString:))
             let listingIDs = bookmarkIDs(savedListings).compactMap(UUID.init(uuidString:))

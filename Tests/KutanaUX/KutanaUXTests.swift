@@ -77,6 +77,27 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertTrue(album.waitForExistence(timeout: 5))
     }
 
+    func testQuickFavoriteAppearsInDedicatedTabAfterRelaunch() {
+        let app = launch()
+        let bookmark = app.buttons["kutana-quick-favorite-00000000-0000-4000-8000-000000000001"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 8))
+        if bookmark.label.hasPrefix("Retirer") { bookmark.tap() }
+        bookmark.tap()
+        XCTAssertTrue(bookmark.label.hasPrefix("Retirer"))
+        app.terminate()
+        app.launchArguments = ["-kutanaVisualQA", "-kutanaFavorites"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Favoris"].waitForExistence(timeout: 5))
+        let saved = app.staticTexts["Chargé de clientèle"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        saved.tap()
+        let detailBookmark = app.buttons["kutana-save-favorite"]
+        XCTAssertTrue(detailBookmark.waitForExistence(timeout: 5))
+        XCTAssertEqual(detailBookmark.label, "Favori enregistré")
+        detailBookmark.tap()
+        XCTAssertEqual(detailBookmark.label, "Enregistrer en favori")
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]
