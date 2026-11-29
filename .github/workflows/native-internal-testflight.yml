@@ -27,17 +27,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
 
-      - name: Require green tests for the exact native source tree
+      - name: Require green native source tests and orientation-only correction
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           expected=4b3d047889f19eda371fe398655feeb1efc89e7f
-          test "$(git rev-parse HEAD^)" = "$expected"
-          test "$(git diff --name-only "$expected" HEAD)" = '.github/workflows/native-internal-testflight.yml'
+          corrected=36d5e5b1f0ffbeaad9659f27ed83f13add1015f5
+          test "$(git rev-parse HEAD^)" = "$corrected"
+          test "$(git diff --name-only "$corrected" HEAD)" = '.github/workflows/native-internal-testflight.yml'
+          test "$(git diff --name-only "$expected" "$corrected" -- . ':(exclude).github/workflows/native-internal-testflight.yml')" = project.yml
+          test "$(git diff "$expected" "$corrected" -- project.yml | grep -E '^-[^-]' | wc -l | tr -d ' ')" = 1
+          git diff "$expected" "$corrected" -- project.yml | grep -Fqx -- '-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]'
           python3 - <<'PY'
           import json, os, urllib.request
           expected = '4b3d047889f19eda371fe398655feeb1efc89e7f'
@@ -167,6 +171,12 @@ jobs:
           assert info['CFBundleShortVersionString'] == '1.0.1'
           assert info['CFBundleVersion'] == '35'
           assert info.get('CKSharingSupported') is True
+          portrait = 'UIInterfaceOrientationPortrait'
+          orientations = {portrait, 'UIInterfaceOrientationPortraitUpsideDown',
+                          'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'}
+          assert set(info['UISupportedInterfaceOrientations']) == orientations
+          assert set(info['UISupportedInterfaceOrientations~ipad']) == orientations
+          assert info['UISupportedInterfaceOrientations~iphone'] == [portrait]
           assert not any('supabase' in key.lower() for key in info)
           code = (app / info['CFBundleExecutable']).read_bytes()
           assert b'supabase.co' not in code and b'KUTANA_SUPABASE_URL' not in code
