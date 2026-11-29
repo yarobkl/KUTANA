@@ -15,6 +15,22 @@ struct KutanaCloudPreview: View {
     @State private var jobSearch = ""
     @State private var marketSearch = ""
     @State private var showListingComposer = false
+    private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
+    #if KUTANA_NATIVE_CANDIDATE
+    @StateObject private var threads = KutanaNativeThreadStore()
+    @ObservedObject private var shareInbox = KutanaNativeShareInbox.shared
+    @State private var privateSheet: NativePrivateSheet?
+    @State private var privateError: String?
+    private struct NativePrivateSheet: Identifiable {
+        enum Content {
+            case application(JobRecord, String)
+            case chat(UUID, CKRecord.ID)
+            case invitation(KutanaNativeShareInbox.Invitation, CKRecord.ID, String)
+        }
+        let id = UUID()
+        let content: Content
+    }
+    #endif
     @State private var reportSheet: ReportItem?
     @State private var contactSheet: ContactItem?
     private struct ContactItem: Identifiable {
@@ -125,6 +141,26 @@ struct KutanaCloudPreview: View {
         .sheet(item: $contactSheet) { item in KutanaContactSheet(target: item.target) }
         .task { await refreshIdentity() }
         .task { if identity != nil { await appleSession.restore() } }
+        #if KUTANA_NATIVE_CANDIDATE
+        .sheet(item: $privateSheet) { privateSheetView($0) }
+        .task(id: appleSession.state) {
+            if let key = appleSession.profileKey,
+               let account = try? await KutanaPrivateConversationRoute().currentAccount(), signedIn(as: key) {
+                threads.load(profileKey: key, account: account)
+            }
+        }
+        .onChange(of: appleSession.state) { old, new in
+            if old == .signedIn && new != .signedIn {
+                shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+            threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
+        }
+        .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
+            Button("Fermer", role: .cancel) { privateError = nil }
+        } message: { Text(privateError ?? "") }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
             appleSession.signOut()
         }
@@ -170,7 +206,7 @@ struct KutanaCloudPreview: View {
                     detail(title: job.title, subtitle: job.company,
                            label: job.contract_type, city: job.city,
                            description: job.description, heading: "L’offre",
-                           symbol: "briefcase.fill", id: id, bookmarks: $savedJobs, contact: fixtureContact(job: job))
+                           symbol: "briefcase.fill", id: id, bookmarks: $savedJobs, contact: fixtureContact(job: job), nativeAction: .job(job))
                 } else {
                     ContentUnavailableView("Offre indisponible", systemImage: "briefcase")
                 }
@@ -236,7 +272,7 @@ struct KutanaCloudPreview: View {
                            label: item.category, city: item.city,
                            description: item.description, heading: "Description",
                            symbol: categorySymbol(item.category), id: id, bookmarks: $savedListings,
-                           hasPhotos: item.photo_count.map { $0 > 0 } == true, contact: fixtureContact(listing: item))
+                           hasPhotos: item.photo_count.map { $0 > 0 } == true, contact: fixtureContact(listing: item), nativeAction: .listing(item))
                 } else {
                     ContentUnavailableView("Annonce indisponible", systemImage: "tag")
                 }
@@ -290,6 +326,23 @@ struct KutanaCloudPreview: View {
                     Text("Les offres et les annonces peuvent être consultées sans connexion.")
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
+                #if KUTANA_NATIVE_CANDIDATE
+                if appleSession.state == .signedIn {
+                    Section("Échanges privés") {
+                        ForEach(shareInbox.invitations) { invitation in
+                            Button(invitation.isApplication ? "Ouvrir une candidature reçue" : "Examiner une invitation privée") {
+                                Task { await openPrivateInbox(invitation) }
+                            }
+                        }
+                        ForEach(threads.threads) { thread in
+                            Button("Conversation privée") { Task { await openPrivateInbox(threadID: thread.id) } }
+                        }
+                        if shareInbox.invitations.isEmpty && threads.threads.isEmpty {
+                            Text("Les invitations iCloud ouvertes depuis un lien apparaissent ici.").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                #endif
                 Section {
                     NavigationLink {
                         KutanaAlertPreferences()
@@ -351,11 +404,11 @@ struct KutanaCloudPreview: View {
                 case .job(let job):
                     detail(title: job.title, subtitle: job.company, label: job.contract_type, city: job.city,
                            description: job.description, heading: "L’offre", symbol: "briefcase.fill",
-                           id: job.id, bookmarks: $savedJobs, contact: fixtureContact(job: job))
+                           id: job.id, bookmarks: $savedJobs, contact: fixtureContact(job: job), nativeAction: .job(job))
                 case .listing(let item):
                     detail(title: item.title, subtitle: price(item.price_xaf), label: item.category, city: item.city,
                            description: item.description, heading: "Description", symbol: categorySymbol(item.category),
-                           id: item.id, bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true, contact: fixtureContact(listing: item))
+                           id: item.id, bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true, contact: fixtureContact(listing: item), nativeAction: .listing(item))
                 }
             }
             .refreshable { await reloadBookmarks() }
@@ -461,6 +514,95 @@ struct KutanaCloudPreview: View {
     }
 
     // No synthetic users or application proofs in device/Release builds.
+    #if KUTANA_NATIVE_CANDIDATE
+    @MainActor private func openPrivateContact(_ action: NativeDetailAction) async {
+        guard appleSession.state == .signedIn, let key = appleSession.profileKey else {
+            tab = .account
+            return
+        }
+        switch action {
+        case .job(let offer):
+            privateSheet = .init(content: .application(offer, key))
+        case .listing(let listing):
+            do {
+                guard let catalogue else { return }
+                let router = KutanaPrivateConversationRoute()
+                let account = try await router.currentAccount()
+                let peer = try await catalogue.verifiedContactRecipient(id: listing.id, subject: .listing)
+                let current = try await router.currentAccount()
+                guard signedIn(as: key), account == current, peer != account else {
+                    privateError = "Ce compte ne peut pas contacter le vendeur de cette annonce."
+                    return
+                }
+                threads.load(profileKey: key, account: account)
+                guard let id = threads.open(peer: peer) else {
+                    privateError = "Cette conversation privée n’a pas pu être enregistrée."
+                    return
+                }
+                privateSheet = .init(content: .chat(id, account))
+            } catch {
+                privateError = "Impossible de vérifier le vendeur de cette annonce dans iCloud."
+            }
+        }
+    }
+
+    @MainActor private func openPrivateInbox(_ invitation: KutanaNativeShareInbox.Invitation? = nil, threadID: UUID? = nil) async {
+        guard let key = appleSession.profileKey, signedIn(as: key) else { return }
+        guard let account = try? await KutanaPrivateConversationRoute().currentAccount(), signedIn(as: key) else {
+            privateError = "Connecte-toi à iCloud pour ouvrir cet espace privé."
+            return
+        }
+        threads.load(profileKey: key, account: account)
+        if let invitation {
+            privateSheet = .init(content: .invitation(invitation, account, key))
+        } else if let threadID, threads.threads.contains(where: { $0.id == threadID }) {
+            privateSheet = .init(content: .chat(threadID, account))
+        }
+    }
+
+    @MainActor private func signedIn(as key: String) -> Bool {
+        appleSession.state == .signedIn && appleSession.profileKey == key
+    }
+
+    @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
+        switch sheet.content {
+        case .application(let job, let key):
+            KutanaApplicationSenderSheet(jobID: job.id, jobTitle: job.title, recruiterLabel: job.company,
+                                        expectedProfileKey: key) { candidate in signedIn(as: candidate) }
+        case .chat(let id, let account):
+            NavigationStack {
+                if let thread = threads.threads.first(where: { $0.id == id }) {
+                    KutanaPrivateConversationView(account: account,
+                        recipient: .init(id: thread.peer.id, displayName: "Contact vérifié"),
+                        outgoingOperationID: id, incoming: thread.incoming,
+                        hasExistingOutgoing: thread.outgoingPrepared,
+                        onOutgoingPrepared: { threads.prepared($0) })
+                    .id(thread.id)
+                } else {
+                    Text("Conversation privée indisponible.")
+                }
+            }
+        case .invitation(let invite, let account, let key):
+            NavigationStack {
+                if invite.isApplication {
+                    KutanaReceivedCVSheet(metadata: invite.metadata, stillSignedIn: { signedIn(as: key) })
+                } else {
+                    KutanaPrivateInvitationReviewView(metadata: invite.metadata, account: account,
+                        existingRecipient: nil, containerIdentifier: KutanaCloudCatalogue.identifier) { pointer, peer in
+                        guard signedIn(as: key), let id = threads.attach(pointer, from: peer) else {
+                            privateSheet = nil
+                            privateError = "Cette invitation ne correspond pas à la conversation déjà associée."
+                            return
+                        }
+                        shareInbox.remove(invite.id)
+                        privateSheet = .init(content: .chat(id, account))
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
     private func fixtureContact(job: JobRecord) -> KutanaContactPolicy.Target? {
         #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
@@ -488,7 +630,7 @@ struct KutanaCloudPreview: View {
     private func detail(title: String, subtitle: String, label: String, city: String,
                         description: String, heading: String, symbol: String,
                         id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false,
-                        contact: KutanaContactPolicy.Target? = nil) -> some View {
+                        contact: KutanaContactPolicy.Target? = nil, nativeAction: NativeDetailAction? = nil) -> some View {
         let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
         return List {
             if hasPhotos, let catalogue {
@@ -513,6 +655,20 @@ struct KutanaCloudPreview: View {
                 Label(label, systemImage: symbol)
             }
             Section(heading) { Text(description).textSelection(.enabled) }
+            #if KUTANA_NATIVE_CANDIDATE
+            if let nativeAction {
+                Section {
+                    Button {
+                        Task { await openPrivateContact(nativeAction) }
+                    } label: {
+                        switch nativeAction {
+                        case .job: Label("Postuler avec un CV", systemImage: "doc.badge.plus")
+                        case .listing: Label("Contacter le vendeur", systemImage: "bubble.left")
+                        }
+                    }
+                }
+            }
+            #endif
             if let contact {
                 Section {
                     Button { contactSheet = .init(target: contact) } label: {

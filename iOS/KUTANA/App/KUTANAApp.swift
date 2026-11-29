@@ -13,6 +13,9 @@ final class KutanaNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
 
 @main
 struct KUTANAApp: App {
+    #if KUTANA_NATIVE_CANDIDATE
+    @UIApplicationDelegateAdaptor(KutanaNativeShareAppDelegate.self) private var shareDelegate
+    #endif
     #if !KUTANA_CLOUD_QA && !KUTANA_NATIVE_CANDIDATE
     @StateObject private var identity = KutanaSessionStore()
     @Environment(\.scenePhase) private var scenePhase

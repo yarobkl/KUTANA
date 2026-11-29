@@ -125,3 +125,10 @@ Le destinataire de la prise de contact ou de la candidature doit être résolu e
 ### Publication de l’annonce dans le candidat natif
 
 Le candidat iPhone Apple-only relie le formulaire, les photos nettoyées et l’aperçu à une écriture réelle uniquement sur confirmation de la mise en ligne. La session doit rester la même entre ouverture et confirmation. CloudKit contrôle l’identité du créateur et la création sans écrasement. L’identifiant de l’aperçu est réutilisé pour sa publication ; aucun succès sans réponse confirmée. Les écrans précisent que l’annonce et ses photos sont publiques. Le chemin de recette est toujours distinct. Aucun upload tant que le schéma CloudKit Production, les droits et les autres parcours essentiels ne sont pas prêts.
+
+
+### Intégration privée et schéma vérifié
+
+CloudKit Console a déployé les cinq nouveaux types en Production après accord, sans modifier Users ni ajouter de données. Le type privé de conversation porte schemaVersion (Int64) sans règle publique. En cas de besoin, le contenu de référence additif reste dans ci.
+
+La version candidate présente des invitations CloudKit nominatives et une section Échanges privés. L'invitation est remise par l’utilisateur via la feuille Apple à un contact identifié ; préparer le lien ne veut pas dire qu’il est envoyé ou reçu. Un duo de flux privés réciproques est nécessaire et les droits sont revérifiés à chaque lecture/envoi. Un CV validé est uniquement dans une zone privée de candidature, en lecture seule par le recruteur désigné. L’acceptation de son invitation puis la lecture vérifient le créateur système de l’offre, les participants, l’identité active et la révision du fichier. Aucune donnée privée n’entre dans le catalogue public. Les chemins sur lien iCloud, le partage à deux comptes et le déclenchement iOS doivent être éprouvés avec la bêta ; le journal du simulateur ne les prouve pas.

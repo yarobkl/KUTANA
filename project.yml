@@ -81,6 +81,7 @@ targets:
     info:
       path: ci/KutanaNativeCandidate-Info.plist
       properties:
+        CKSharingSupported: true
         CFBundleDisplayName: KUTANA
         CFBundleDevelopmentRegion: fr
         CFBundleLocalizations: [fr]

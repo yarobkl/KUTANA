@@ -136,7 +136,7 @@ actor KutanaPrivateApplicationTransfer {
     /// Call only with CloudKit's inbound metadata (not a URL from a public listing).
     /// Accepts access on explicit confirmation, checks the live share and job, then fetches
     /// the file from the shared database. The PDF is never read from a public CloudKit location.
-    func openInvitation(_ metadata: CKShare.Metadata, forJob jobID: UUID,
+    func openInvitation(_ metadata: CKShare.Metadata, forJob expectedJobID: UUID? = nil,
                         confirmed: Bool) async throws -> ReceivedApplication {
         guard confirmed else { throw Rejection.notConfirmed }
         let reader = try await currentAccount()
@@ -152,8 +152,10 @@ actor KutanaPrivateApplicationTransfer {
               metadata.share.recordID.zoneID == rootID.zoneID else {
             throw Rejection.invalidInvitation
         }
-        guard try await catalogue.verifiedContactRecipient(id: jobID, subject: .job) == reader else {
-            throw Rejection.invalidAccess
+        if let expectedJobID {
+            guard try await catalogue.verifiedContactRecipient(id: expectedJobID, subject: .job) == reader else {
+                throw Rejection.invalidAccess
+            }
         }
         try await requireAccount(reader)
         switch metadata.participantStatus {
@@ -170,10 +172,15 @@ actor KutanaPrivateApplicationTransfer {
         guard let root = try rootData[rootID]?.get(),
               root.recordID == rootID, root.recordType == KutanaPrivateCloud.Kind.applicationCV.rawValue,
               root.creatorUserRecordID == owner, root.share?.recordID == metadata.share.recordID,
-              root[Field.jobID] as? String == jobID.uuidString.lowercased(),
+              let jobField = root[Field.jobID] as? String,
+              let jobID = UUID(uuidString: jobField), jobField == jobID.uuidString.lowercased(),
+              expectedJobID == nil || jobID == expectedJobID,
               let share = try await db.record(for: metadata.share.recordID) as? CKShare,
               share.recordID == metadata.share.recordID else { throw Rejection.invalidAccess }
         try Self.verifyShare(share, applicant: owner, recruiter: reader, acceptedOnly: true)
+        guard try await catalogue.verifiedContactRecipient(id: jobID, subject: .job) == reader else {
+            throw Rejection.invalidAccess
+        }
 
         try await requireAccount(reader)
         let payload = try await db.records(for: [rootID], desiredKeys: [Field.cv, Field.jobID, Field.pageCount])

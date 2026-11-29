@@ -25,8 +25,12 @@ enum KutanaPrivateCloud {
     }
 
     static func makeRoot(kind: Kind, id: UUID, zone: CKRecordZone) -> CKRecord {
-        CKRecord(recordType: kind.rawValue,
-                 recordID: CKRecord.ID(recordName: id.uuidString.lowercased(), zoneID: zone.zoneID))
+        let record = CKRecord(recordType: kind.rawValue,
+                              recordID: CKRecord.ID(recordName: id.uuidString.lowercased(), zoneID: zone.zoneID))
+        if case .outgoingConversation = kind {
+            record["schemaVersion"] = NSNumber(value: 1)
+        }
+        return record
     }
 
     static func makePrivateShare(for root: CKRecord) -> CKShare {

@@ -40,6 +40,7 @@ DEFINE SCHEMA
     );
 
     RECORD TYPE PrivateOutgoingConversation (
+        schemaVersion INT64,
         "___recordID" REFERENCE QUERYABLE
     );
 
