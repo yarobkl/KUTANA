@@ -61,3 +61,10 @@ Le transport natif d’images prépare des CKAsset ordonnés à partir de la ver
 Le test d’interaction « photos » injecte deux images synthétiques en mémoire, exclusivement sur simulateur CloudQA. Elles passent par le même traitement ImageIO que les images sélectionnées puis le test change la couverture et supprime l’autre image. Ce test ne remplace pas un essai manuel de la photothèque système, d’une photo HEIC dans iCloud ou d’un vrai aller-retour CKAsset.
 
 La fiche d’aperçu repose sur un instantané immuable : modifier la fiche ouvre une nouvelle validation, sans changer les photos de l’aperçu précédent. Un test injecte un transport CloudKit fictif et vérifie que l’adaptateur ne reçoit que les versions nettoyées après confirmation, et refuse un sixième visuel.
+
+## Recette physique CloudQA, sans TestFlight
+
+1. Utiliser l’identifiant distinct `fr.yaroconsulting.kutana.cloudqa`, équipe KUTANA, et rattacher uniquement le conteneur KUTANA à cet identifiant de développement. Ne pas changer les capacités de l’identifiant distribué. Ne pas créer de fiche App Store.
+2. Autoriser l’iPhone choisi et compiler en `CloudQA` pour iOS avec un profil de développement. Avant installation, lancer `bash ci/kutana-device-preflight.sh <CloudQA.app>`. Il vérifie la signature, le profil, le conteneur et l’environnement `Development` sans afficher d’identifiant d’appareil ni conserver de profil extrait. Le test avec des données fictives `python3 ci/kutana-device-preflight.py --self-test` vérifie seulement les règles du script.
+3. Sur un iPhone de développement, essayer JPEG/HEIC, sélection iCloud hors réseau, cinq images avec changement de couverture et suppression, puis vérifier la lecture côté visiteur et l’écriture/refus côté second compte sur un enregistrement artificiel dédié. Vérifier séparément la messagerie, les CV et l’absence d’accès non invité. Supprimer seulement les données explicitement créées pour la recette. Ne rien réutiliser en production sans validation.
+4. Compiler et vérifier ensuite le profil du vrai identifiant distribué lors d’une décision de lancement distincte. Les schémas de développement et de production ne partagent pas de données.
