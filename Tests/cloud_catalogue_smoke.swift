@@ -1,10 +1,34 @@
 import CloudKit
+import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
 @main struct CloudCatalogueSmoke {
     static func main() async throws {
+        let cvBytes = NSMutableData()
+        guard let consumer = CGDataConsumer(data: cvBytes as CFMutableData) else {
+            fatalError("Unable to prepare a synthetic PDF")
+        }
+        var pageBox = CGRect(x: 0, y: 0, width: 100, height: 100)
+        guard let context = CGContext(consumer: consumer, mediaBox: &pageBox, nil) else {
+            fatalError("Unable to open synthetic PDF")
+        }
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 5, y: 5, width: 10, height: 10))
+        context.endPDFPage()
+        context.closePDF()
+        let pdf = try KutanaApplicationPDF(bytes: cvBytes as Data)
+        precondition(pdf.pageCount == 1 && !pdf.bytes.isEmpty)
+        do {
+            _ = try KutanaApplicationPDF(bytes: Data("plain text.pdf".utf8))
+            fatalError("Non-PDF accepted as a CV.")
+        } catch KutanaApplicationPDF.Rejection.invalidPDF {}
+        do {
+            _ = try KutanaApplicationPDF(bytes: Data(repeating: 0, count: KutanaApplicationPDF.maximumBytes + 1))
+            fatalError("Oversized attachment accepted.")
+        } catch KutanaApplicationPDF.Rejection.tooLarge {}
+
         let now = Date(timeIntervalSince1970: 2_000_000)
         let owner = UUID()
         let listingID = UUID()

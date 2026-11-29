@@ -44,6 +44,7 @@ jobs:
             iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRead.swift \
             iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationWrite.swift \
             iOS/KUTANA/Core/CloudKit/KutanaContactPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaApplicationPDF.swift \
             iOS/KUTANA/Core/CloudKit/KutanaRecognition.swift \
             iOS/KUTANA/Core/CloudKit/KutanaFeaturedRotation.swift \
             iOS/KUTANA/Core/CloudKit/KutanaAlertPolicy.swift \
