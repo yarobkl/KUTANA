@@ -106,6 +106,7 @@ jobs:
               "signingStyle": "automatic",
               "teamID": os.environ["APPLE_TEAM_ID"],
               "manageAppVersionAndBuildNumber": False,
+              "testFlightInternalTestingOnly": True,
           }
           with (Path(os.environ["RUNNER_TEMP"]) / "KUTANA-ExportOptions.plist").open("wb") as output:
               plistlib.dump(options, output)
@@ -135,6 +136,14 @@ jobs:
           with (temp / 'KUTANA-profile.plist').open('rb') as file:
               profile = plistlib.load(file)
           from datetime import datetime
+          app = temp / 'KUTANA-signed/Payload/KUTANANative.app'
+          with (app / 'Info.plist').open('rb') as file:
+              info = plistlib.load(file)
+          assert info['CFBundleIdentifier'] == 'fr.yaroconsulting.kutana'
+          assert info.get('CKSharingSupported') is True
+          assert not any('supabase' in key.lower() for key in info)
+          code = (app / info['CFBundleExecutable']).read_bytes()
+          assert b'supabase.co' not in code and b'KUTANA_SUPABASE_URL' not in code
           expected = os.environ['APPLE_TEAM_ID'] + '.fr.yaroconsulting.kutana'
           if profile['ExpirationDate'].replace(tzinfo=None) <= datetime.utcnow():
               raise SystemExit('Distribution profile has expired.')

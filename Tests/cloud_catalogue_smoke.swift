@@ -105,7 +105,13 @@ import UniformTypeIdentifiers
             let share = KutanaPrivateCloud.makePrivateShare(for: root)
             precondition(share.publicPermission == .none)
             precondition(root.recordID.zoneID == zone.zoneID)
-            precondition(root.allKeys().isEmpty)
+            switch kind {
+            case .outgoingConversation:
+                precondition(root.allKeys() == ["schemaVersion"])
+                precondition((root["schemaVersion"] as? NSNumber)?.intValue == 1)
+            case .applicationCV:
+                precondition(root.allKeys().isEmpty)
+            }
         }
         let appleOpaqueID = CKRecord.ID(recordName: "synthetic-cloudkit-user")
         let publicAuthor = KutanaPublicRecordFactory.displayID(for: appleOpaqueID)
