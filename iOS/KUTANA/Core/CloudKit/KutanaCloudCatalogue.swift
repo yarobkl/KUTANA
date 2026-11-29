@@ -54,6 +54,16 @@ actor KutanaCloudCatalogue {
         }, cursor: page.queryCursor)
     }
 
+    /// Resolve a recipient from CloudKit system metadata, never the writable
+    /// public ownerID or an email typed in a client form.
+    func verifiedContactRecipient(id: UUID, subject: KutanaCatalogueRecipient.Subject, now: Date = .now) async throws -> CKRecord.ID {
+        let recordID = CKRecord.ID(recordName: id.uuidString.lowercased())
+        let response = try await database.records(for: [recordID], desiredKeys: ["state", "expiresAt"])
+        guard let record = try response[recordID]?.get() else { throw KutanaCatalogueRecipient.Rejection.invalidTarget }
+        return try KutanaCatalogueRecipient.resolve(record: record, expectedID: recordID, subject: subject,
+                                                    systemCreator: record.creatorUserRecordID, now: now)
+    }
+
     /// Gallery bytes are fetched on the detail screen only, for currently public listings.
     func listingGallery(id: UUID, now: Date = .now) async throws -> [Data] {
         let key = CKRecord.ID(recordName: id.uuidString.lowercased())
@@ -210,5 +220,23 @@ enum KutanaCloudDecoding {
                              description: try string(record, "details"), city: try string(record, "city"),
                              price_xaf: price, status: "published", created_at: try date(record, "publishedAt"),
                              expires_at: expires, photo_count: record[KutanaCloudListingMedia.countKey] as? Int)
+    }
+}
+
+
+/// This boundary must be used before creating a share or transferring a CV.
+enum KutanaCatalogueRecipient {
+    enum Subject: String, Sendable { case job = "PublicJob", listing = "PublicListing" }
+    enum Rejection: Error, Equatable { case invalidTarget, creatorUnavailable }
+    static func resolve(record: CKRecord, expectedID: CKRecord.ID, subject: Subject,
+                        systemCreator: CKRecord.ID?, now: Date) throws -> CKRecord.ID {
+        guard record.recordID == expectedID, record.recordType == subject.rawValue,
+              record["state"] as? String == "published" else { throw Rejection.invalidTarget }
+        if subject == .listing {
+            guard let expiry = record["expiresAt"] as? Date, expiry > now else { throw Rejection.invalidTarget }
+        }
+        guard let systemCreator, !systemCreator.recordName.isEmpty,
+              systemCreator.recordName != CKCurrentUserDefaultName else { throw Rejection.creatorUnavailable }
+        return systemCreator
     }
 }

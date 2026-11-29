@@ -43,6 +43,31 @@ import UniformTypeIdentifiers
         job["publishedAt"] = now as CKRecordValue
         let offer = try KutanaCloudDecoding.job(job)
         precondition(offer.id == jobID && offer.author_id == owner)
+        let serverCreator = CKRecord.ID(recordName: "server-creator-test")
+        let routedRecipient = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .job,
+                                                                    systemCreator: serverCreator, now: now)
+        precondition(routedRecipient == serverCreator && job["ownerID"] as? String != routedRecipient.recordName)
+        do {
+            _ = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .job,
+                                                     systemCreator: nil, now: now)
+            fatalError("A public ownerID must never substitute for a missing system creator.")
+        } catch KutanaCatalogueRecipient.Rejection.creatorUnavailable {}
+        do {
+            _ = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .listing,
+                                                     systemCreator: serverCreator, now: now)
+            fatalError("Mismatched record type accepted for a private contact.")
+        } catch KutanaCatalogueRecipient.Rejection.invalidTarget {}
+        do {
+            _ = try KutanaCatalogueRecipient.resolve(record: job, expectedID: CKRecord.ID(recordName: UUID().uuidString),
+                                                     subject: .job, systemCreator: serverCreator, now: now)
+            fatalError("Unexpected record ID accepted for a private contact.")
+        } catch KutanaCatalogueRecipient.Rejection.invalidTarget {}
+        listing["state"] = "published" as CKRecordValue
+        do {
+            _ = try KutanaCatalogueRecipient.resolve(record: listing, expectedID: listing.recordID, subject: .listing,
+                                                     systemCreator: serverCreator, now: now.addingTimeInterval(700))
+            fatalError("Expired listing accepted for a private contact.")
+        } catch KutanaCatalogueRecipient.Rejection.invalidTarget {}
         let thread = UUID()
         let outgoingZone = KutanaPrivateCloud.makeZone(kind: .outgoingConversation, id: thread)
         let cvZone = KutanaPrivateCloud.makeZone(kind: .applicationCV, id: thread)
