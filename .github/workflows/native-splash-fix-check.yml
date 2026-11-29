@@ -1,0 +1,43 @@
+name: KUTANA native splash fix verification
+on:
+  push:
+    branches: [fix/native-splash-writing-20261129]
+    paths:
+      - 'iOS/KUTANA/App/KUTANAApp.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift'
+      - 'iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift'
+      - '.github/workflows/native-splash-fix-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-candidate:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Validate Swift source parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -frontend -parse iOS/KUTANA/App/KUTANAApp.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift
+      - name: Compile signed-candidate source without distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project KUTANA.xcodeproj \
+            -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Verify native launch source is selected
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'KutanaNativeLaunch()' iOS/KUTANA/App/KUTANAApp.swift
+          grep -Fq 'KutanaCloudPreview()' iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+          grep -Fq 'KUTANA_NATIVE_CANDIDATE' iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
