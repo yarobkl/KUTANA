@@ -377,6 +377,36 @@ import UniformTypeIdentifiers
         precondition(KutanaContactPolicy.forListing(decodedPublic, member: publicAuthor, now: now) == nil)
         precondition(KutanaContactPolicy.forListing(decodedPublic, member: candidate, now: now)
                      == .listing(id: listingID, seller: publicAuthor))
+        let recognizedSeller = UUID()
+        let distinctBuyers = (0..<5).map { _ in UUID() }
+        let verifiedSales = (0..<10).map { index in
+            KutanaRecognition.VerifiedSale(id: UUID(), seller: recognizedSeller,
+                                          buyer: distinctBuyers[index % 5], confirmedAt: now)
+        }
+        let sellerReviews = verifiedSales.prefix(5).map {
+            KutanaRecognition.Review(receiptID: $0.id, reviewer: $0.buyer, stars: 5, submittedAt: now)
+        }
+        let sellerScore = KutanaRecognition.seller(recognizedSeller, trustedSales: verifiedSales,
+                                                  trustedReviews: sellerReviews, now: now)
+        precondition(sellerScore.approvedSales == 10 && sellerScore.distinctReviewers == 5)
+        precondition(sellerScore.badges == Set([.topSeller, .appreciatedSeller]))
+        let oneReviewScore = KutanaRecognition.seller(recognizedSeller, trustedSales: verifiedSales,
+                                                     trustedReviews: Array(sellerReviews.prefix(1)), now: now)
+        precondition(!oneReviewScore.badges.contains(.appreciatedSeller))
+        let duplicateScore = KutanaRecognition.seller(recognizedSeller, trustedSales: verifiedSales,
+                                                     trustedReviews: sellerReviews + sellerReviews, now: now)
+        precondition(duplicateScore.distinctReviewers == 0)
+        let employer = UUID()
+        let maturity = now.addingTimeInterval(-8 * 86_400)
+        let applications = (0..<10).map { index in
+            KutanaRecognition.VerifiedApplication(id: UUID(), employer: employer, candidate: UUID(),
+                                                   submittedAt: maturity,
+                                                   firstHumanReplyAt: index < 8 ? maturity.addingTimeInterval(86_400) : nil)
+        }
+        let employerScore = KutanaRecognition.employer(employer, trustedApplications: applications,
+                                                       trustedReviews: [], now: now)
+        precondition(employerScore.measurableApplications == 10 && employerScore.replyShare == 0.8)
+        precondition(employerScore.badges == Set([.responsiveEmployer]))
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
