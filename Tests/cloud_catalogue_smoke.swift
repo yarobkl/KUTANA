@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 
 @main struct CloudCatalogueSmoke {
     static func main() async throws {
+        try await KutanaPrivateConversationRouteSmoke.verify()
+        try KutanaPrivateApplicationAccessSmoke.verify()
         let cvBytes = NSMutableData()
         guard let consumer = CGDataConsumer(data: cvBytes as CFMutableData) else {
             fatalError("Unable to prepare a synthetic PDF")

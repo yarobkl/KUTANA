@@ -1,0 +1,57 @@
+DEFINE SCHEMA
+    RECORD TYPE PublicListing (
+        "___recordID" REFERENCE QUERYABLE,
+        ownerID STRING,
+        category STRING QUERYABLE,
+        title STRING,
+        details STRING,
+        city STRING,
+        searchPrefixes LIST<STRING> QUERYABLE,
+        priceXAF INT64,
+        state STRING QUERYABLE,
+        publishedAt TIMESTAMP SORTABLE,
+        expiresAt TIMESTAMP QUERYABLE,
+        photoCount INT64,
+        coverPhoto ASSET,
+        photo1 ASSET,
+        photo2 ASSET,
+        photo3 ASSET,
+        photo4 ASSET,
+        photo5 ASSET,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE PublicJob (
+        "___recordID" REFERENCE QUERYABLE,
+        ownerID STRING,
+        title STRING,
+        company STRING,
+        city STRING,
+        contract STRING QUERYABLE,
+        searchPrefixes LIST<STRING> QUERYABLE,
+        details STRING,
+        state STRING QUERYABLE,
+        publishedAt TIMESTAMP SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE PrivateOutgoingConversation (
+        "___recordID" REFERENCE QUERYABLE
+    );
+
+    RECORD TYPE PrivateMessage (
+        "___recordID" REFERENCE QUERYABLE,
+        body STRING,
+        sentAt TIMESTAMP SORTABLE
+    );
+
+    RECORD TYPE PrivateApplicationCV (
+        "___recordID" REFERENCE QUERYABLE,
+        jobID STRING,
+        pageCount INT64,
+        cvPDF ASSET
+    );
