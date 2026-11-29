@@ -34,29 +34,46 @@ struct KutanaListingCover: View {
 struct KutanaPublishedListingGallery: View {
     let catalogue: KutanaCloudCatalogue
     let id: UUID
-    @State private var photos: [Data] = []
-    @State private var loading = true
+    private enum Phase {
+        case loading, empty, available([Data]), failed
+    }
+
+    private struct Request: Equatable {
+        let id: UUID
+        let attempt: UUID
+    }
+
+    @State private var phase: Phase = .loading
+    @State private var attempt = UUID()
 
     var body: some View {
         Group {
-            if !photos.isEmpty {
+            switch phase {
+            case .available(let photos):
                 KutanaListingGallery(photos: photos)
-            } else if loading {
+            case .loading:
                 ProgressView("Chargement des photos…").padding()
-            } else {
-                Button("Recharger les photos") { Task { await load() } }
+            case .empty:
+                Label("Aucune photo disponible", systemImage: "photo")
+                    .foregroundStyle(.secondary)
+            case .failed:
+                Button("Recharger les photos") { attempt = UUID() }
                     .padding()
             }
         }
-        .task(id: id) { await load() }
+        .task(id: Request(id: id, attempt: attempt)) { await load() }
     }
 
     @MainActor private func load() async {
-        loading = true
-        let loaded = try? await catalogue.listingGallery(id: id)
-        guard !Task.isCancelled else { return }
-        photos = loaded ?? []
-        loading = false
+        phase = .loading
+        do {
+            let photos = try await catalogue.listingGallery(id: id)
+            try Task.checkCancellation()
+            phase = photos.isEmpty ? .empty : .available(photos)
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { phase = .failed }
+        }
     }
 }
 #endif

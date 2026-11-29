@@ -168,6 +168,12 @@ struct KutanaCloudSearch: Equatable, Sendable {
 }
 
 enum KutanaCatalogueResults {
+    /// Ignore a previous server scope during the debounce of a new search.
+    /// Local simulator fixtures are an unpaginated collection.
+    static func canShow(loaded: KutanaCloudSearch?, requested: KutanaCloudSearch, inFixtures: Bool) -> Bool {
+        inFixtures || loaded == requested
+    }
+
     static func merge<T: Identifiable>(_ current: [T], with extra: [T]) -> [T] {
         var known = Set<T.ID>()
         return (current + extra).filter { known.insert($0.id).inserted }

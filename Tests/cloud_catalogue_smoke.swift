@@ -2,12 +2,33 @@ import CloudKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import Security
 import UniformTypeIdentifiers
 
 @main struct CloudCatalogueSmoke {
     static func main() async throws {
         try await KutanaPrivateConversationRouteSmoke.verify()
         try KutanaPrivateApplicationAccessSmoke.verify()
+        var writes = 0
+        let existing = SecureTokenStore.write(update: { writes += 1; return errSecSuccess },
+                                               insert: { writes += 100; return errSecSuccess })
+        precondition(existing == errSecSuccess && writes == 1)
+        let denied = SecureTokenStore.write(update: { writes += 1; return errSecInteractionNotAllowed },
+                                             insert: { writes += 100; return errSecSuccess })
+        precondition(denied == errSecInteractionNotAllowed && writes == 2)
+        var attempts = 0
+        let raced = SecureTokenStore.write(update: {
+            attempts += 1
+            return attempts == 1 ? errSecItemNotFound : errSecSuccess
+        }, insert: { errSecDuplicateItem })
+        precondition(raced == errSecSuccess && attempts == 2)
+
+        let old = KutanaCloudSearch(text: "Ancienne")
+        let next = KutanaCloudSearch(text: "Nouvelle")
+        precondition(!KutanaCatalogueResults.canShow(loaded: old, requested: next, inFixtures: false))
+        precondition(KutanaCatalogueResults.canShow(loaded: next, requested: next, inFixtures: false))
+        precondition(KutanaCatalogueResults.canShow(loaded: nil, requested: next, inFixtures: true))
+
         let cvBytes = NSMutableData()
         guard let consumer = CGDataConsumer(data: cvBytes as CFMutableData) else {
             fatalError("Unable to prepare a synthetic PDF")
@@ -230,6 +251,17 @@ import UniformTypeIdentifiers
         ] as CFDictionary)
         precondition(CGImageDestinationFinalize(fixtureWriter))
         let photo = try KutanaListingPhotoDraft(data: fixtureBytes as Data)
+        let validCover = try KutanaCloudListingMedia.validatedJPEG(photo.thumbnail, maximumBytes: 180_000)
+        precondition(validCover == photo.thumbnail)
+        do {
+            _ = try KutanaCloudListingMedia.validatedJPEG(fixtureBytes as Data, maximumBytes: 180_000)
+            fatalError("Must reject a photo that exceeds the thumbnail pixel contract")
+        } catch KutanaCloudListingMedia.MediaError.invalidAsset {}
+        do {
+            _ = try KutanaCloudListingMedia.validatedJPEG(Data("not an image".utf8), maximumBytes: 1_500_000)
+            fatalError("Must reject a non-image before presenting it")
+        } catch KutanaCloudListingMedia.MediaError.invalidAsset {}
+
         for data in [photo.jpeg, photo.thumbnail] {
             guard let input = CGImageSourceCreateWithData(data as CFData, nil),
                   let metadata = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any]

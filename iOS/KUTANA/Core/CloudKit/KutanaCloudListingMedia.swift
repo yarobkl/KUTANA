@@ -1,5 +1,7 @@
 import CloudKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 enum KutanaCloudListingMedia {
     enum MediaError: Error { case tooMany, invalidAsset }
@@ -43,7 +45,21 @@ enum KutanaCloudListingMedia {
         guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= maximumBytes
         else { throw MediaError.invalidAsset }
         let data = try Data(contentsOf: url)
-        guard !data.isEmpty, data.count <= maximumBytes else { throw MediaError.invalidAsset }
+        return try validatedJPEG(data, maximumBytes: maximumBytes)
+    }
+
+    /// Check the encoded type and dimensions before giving remotely supplied
+    /// bytes to UIKit. The native uploader always publishes bounded JPEGs.
+    static func validatedJPEG(_ data: Data, maximumBytes: Int) throws -> Data {
+        let ceiling = maximumBytes <= 180_000 ? 360 : 1_600
+        guard !data.isEmpty, data.count <= maximumBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source), type as String == UTType.jpeg.identifier,
+              CGImageSourceGetCount(source) == 1,
+              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = metadata[kCGImagePropertyPixelWidth] as? Int,
+              let height = metadata[kCGImagePropertyPixelHeight] as? Int,
+              (1...ceiling).contains(width), (1...ceiling).contains(height) else { throw MediaError.invalidAsset }
         return data
     }
 }

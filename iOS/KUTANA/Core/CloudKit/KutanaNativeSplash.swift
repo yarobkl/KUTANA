@@ -93,7 +93,11 @@ private struct KutanaMarketOpening: View {
                         .rotationEffect(.degrees(loupeAngle))
                         .foregroundStyle(KutanaTheme.accent)
                         .frame(width: 26, height: 24)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+                        .background(Color(uiColor: UIColor { traits in
+                            traits.userInterfaceStyle == .dark
+                                ? UIColor(white: 0.12, alpha: 1)
+                                : UIColor(red: 0.89, green: 0.89, blue: 0.92, alpha: 1)
+                        }), in: RoundedRectangle(cornerRadius: 7))
                         .position(x: searchFrame.minX + 19, y: searchFrame.midY)
                         .opacity(loupeOpacity)
                 }
@@ -169,10 +173,9 @@ private struct KutanaMarketOpening: View {
             try await Task.sleep(for: .milliseconds(125))
             withAnimation(.easeOut(duration: 0.37)) { brandOpacity = 0 }
             try await Task.sleep(for: .milliseconds(300))
-            withAnimation(.easeOut(duration: 0.25)) {
-                revealSearch = 1
-                loupeOpacity = 1
-            }
+            // Cover the stationary system glyph before the search window appears.
+            loupeOpacity = 1
+            withAnimation(.easeOut(duration: 0.25)) { revealSearch = 1 }
             withAnimation(.easeInOut(duration: 1.0)) {
                 outline = 1
                 loupeAngle = 360

@@ -183,7 +183,7 @@ struct KutanaCloudPreview: View {
                     $0.contract_type == (contract ?? $0.contract_type)
                         && KutanaCatalogueResults.matches(jobSearch, values: [$0.title, $0.company, $0.city, $0.contract_type])
                 }
-                if jobState == .ready && !visible.isEmpty {
+                if jobState == .ready && KutanaCatalogueResults.canShow(loaded: jobScope, requested: jobSearchScope, inFixtures: catalogue == nil) && !visible.isEmpty {
                     Section("Offres récentes") {
                         ForEach(visible) { job in
                             HStack(spacing: 6) {
@@ -258,7 +258,7 @@ struct KutanaCloudPreview: View {
                     $0.category == (category ?? $0.category)
                         && KutanaCatalogueResults.matches(marketSearch, values: [$0.title, $0.category, $0.city])
                 }
-                if marketState == .ready && !visible.isEmpty {
+                if marketState == .ready && KutanaCatalogueResults.canShow(loaded: marketScope, requested: marketSearchScope, inFixtures: catalogue == nil) && !visible.isEmpty {
                     Section("Annonces récentes") {
                         ForEach(visible) { item in
                             HStack(spacing: 6) {
