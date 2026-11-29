@@ -29,3 +29,9 @@ Le brouillon reste local. L’adaptateur n’enregistre que la version immuable 
 Avant de brancher l’écran, configurer et vérifier les rôles serveur sur `PublicListing` et `PublicJob` : lecture publique, création authentifiée, modification/suppression réservées au créateur. Tester refus d’écriture et de suppression depuis un autre compte, y compris après modification des champs visibles. Un opérateur qui importe la sauvegarde ne peut pas devenir silencieusement propriétaire de toutes les annonces : définir et vérifier un parcours de réattribution propriétaire avant l’import. Aucun enregistrement réel n’est créé à ce stade.
 
 L’écriture du partage privé est isolée dans le second adaptateur. Après confirmation, CloudKit résout un seul destinataire identifié et crée une racine vide dans une zone privée dédiée, avec un partage en lecture seule. Cet adaptateur n’envoie aucune invitation ni donnée privée. Il ne doit pas être branché tant que la recette physique n’a pas validé les droits, la réconciliation des tentatives incertaines, le retrait d’accès et le parcours de réception.
+
+## Configuration CloudQA
+
+`CloudQA` lance directement le prototype, sans démarrer la session historique. Elle utilise l’identifiant distinct `fr.yaroconsulting.kutana.cloudqa` et l’environnement CloudKit `Development`. L’identifiant, les droits et le parcours Release d’origine restent inchangés. La CI vérifie cette séparation ainsi que la compilation non signée. Ne pas envoyer CloudQA à TestFlight.
+
+L’installation physique exige un identifiant CloudQA Apple Developer, l’association du conteneur KUTANA à cet identifiant uniquement, un profil de développement et un appareil autorisé. Ces étapes ne sont pas effectuées par la CI. Le Sign in with Apple de cette installation est un test du mécanisme, pas une preuve de restauration de compte sur l’identifiant qui sera distribué.

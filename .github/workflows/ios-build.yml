@@ -74,6 +74,38 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/KUTANADerivedData" \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/kutana-xcodebuild.log"
+      - name: Verify isolated CloudQA configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for configuration in CloudQA Release; do
+            xcodebuild -project KUTANA.xcodeproj -scheme KUTANA -configuration "$configuration" \
+              -sdk iphonesimulator -showBuildSettings -json > "/tmp/kutana-${configuration}.json"
+          done
+          python3 - <<'PYTEST'
+          import json, plistlib
+          from pathlib import Path
+          def settings(config):
+              rows = json.loads(Path(f"/tmp/kutana-{config}.json").read_text())
+              return next(row["buildSettings"] for row in rows if row["target"] == "KUTANA")
+          qa, release = settings("CloudQA"), settings("Release")
+          assert qa["PRODUCT_BUNDLE_IDENTIFIER"] == "fr.yaroconsulting.kutana.cloudqa"
+          assert qa["CODE_SIGN_ENTITLEMENTS"] == "ci/KutanaCloudQA.entitlements"
+          assert {"DEBUG", "KUTANA_CLOUD_QA"} <= set(qa["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].split())
+          assert release["PRODUCT_BUNDLE_IDENTIFIER"] == "fr.yaroconsulting.kutana"
+          assert release["CODE_SIGN_ENTITLEMENTS"] == "iOS/KUTANA/KUTANA.entitlements"
+          assert "KUTANA_CLOUD_QA" not in release.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()
+          with open(qa["CODE_SIGN_ENTITLEMENTS"], "rb") as f:
+              entitlement = plistlib.load(f)
+          assert entitlement["com.apple.developer.icloud-container-environment"] == "Development"
+          assert entitlement["com.apple.developer.icloud-container-identifiers"] == ["iCloud.fr.yaroconsulting.kutana"]
+          with open(release["CODE_SIGN_ENTITLEMENTS"], "rb") as f:
+              assert not any("icloud" in key.lower() for key in plistlib.load(f))
+          PYTEST
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA -configuration CloudQA \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/KUTANACloudQADerivedData" \
+            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/kutana-cloudqa.log" 2>&1 || { tail -160 "$RUNNER_TEMP/kutana-cloudqa.log"; exit 1; }
       - name: Package compiled simulator app
         if: success()
         run: |

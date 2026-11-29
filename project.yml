@@ -1,4 +1,8 @@
 name: KUTANA
+configs:
+  Debug: debug
+  CloudQA: debug
+  Release: release
 options:
   bundleIdPrefix: fr.yaroconsulting.kutana
   deploymentTarget:
@@ -44,11 +48,6 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         KUTANA_SUPABASE_URL: "https://xwhjzftrzikgqweowtus.supabase.co"
         KUTANA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x-MshIA-X2hZ1fJJdjvtFw_dt-05xAI"
-    entitlements:
-      path: iOS/KUTANA/KUTANA.entitlements
-      properties:
-        com.apple.developer.applesignin:
-          - Default
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana
@@ -56,7 +55,13 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        CODE_SIGN_ENTITLEMENTS: iOS/KUTANA/KUTANA.entitlements
         DEVELOPMENT_TEAM: UK4UQCQ57G
+      configs:
+        CloudQA:
+          CODE_SIGN_ENTITLEMENTS: ci/KutanaCloudQA.entitlements
+          PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.cloudqa
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG KUTANA_CLOUD_QA"
 schemes:
   KUTANA:
     build:
