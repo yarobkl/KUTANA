@@ -15,6 +15,11 @@ struct KutanaCloudPreview: View {
     @State private var jobSearch = ""
     @State private var marketSearch = ""
     @State private var showListingComposer = false
+    @State private var reportSheet: ReportItem?
+    private struct ReportItem: Identifiable {
+        let id = UUID()
+        let subject: KutanaModerationReport.Subject
+    }
     @State private var contract: String?
     @State private var category: String?
     @State private var jobPath: [UUID] = []
@@ -71,6 +76,7 @@ struct KutanaCloudPreview: View {
             favoritesTab.tabItem { Label("Favoris", systemImage: "bookmark") }.tag(Tab.favorites)
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
+        .sheet(item: $reportSheet) { item in KutanaReportSheet(subject: item.subject) }
         .task { await refreshIdentity() }
         .task { if identity != nil { await appleSession.restore() } }
         .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
@@ -238,6 +244,12 @@ struct KutanaCloudPreview: View {
                     Text("Les offres et les annonces peuvent être consultées sans connexion.")
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
+                Section {
+                    Button { reportSheet = .init(subject: .appProblem) } label: {
+                        Label("Aide", systemImage: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("kutana-account-help")
+                }
             }
             .navigationTitle("Compte")
             .refreshable { await refreshIdentity() }
@@ -423,6 +435,18 @@ struct KutanaCloudPreview: View {
         }
         .navigationTitle("Détails")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        reportSheet = .init(subject: heading == "L’offre" ? .job(id) : .listing(id))
+                    } label: { Label("Signaler", systemImage: "flag") }
+                } label: {
+                    Label("Plus d’actions", systemImage: "ellipsis.circle")
+                }
+                .accessibilityIdentifier("kutana-detail-actions")
+            }
+        }
     }
 
     private func bookmarkIDs(_ stored: String) -> Set<String> {

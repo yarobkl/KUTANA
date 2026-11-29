@@ -311,6 +311,19 @@ import UniformTypeIdentifiers
         try avatars.remove(for: avatarKey)
         let clearedAvatar = try avatars.load(for: avatarKey)
         precondition(clearedAvatar == nil)
+        let report = try KutanaModerationReport.Draft(subject: .listing(listingID), reason: .misleading,
+                                                         details: " Note fictive ")
+        let reportRecord = KutanaModerationReport.privateRecord(report, now: now)
+        precondition(reportRecord.recordType == "PrivateModerationReport")
+        precondition(reportRecord.recordID.zoneID != publicListing.recordID.zoneID)
+        precondition(reportRecord.recordID.zoneID != cvZone.zoneID)
+        precondition(reportRecord["subjectRef"] as? String == listingID.uuidString.lowercased())
+        precondition(reportRecord["details"] as? String == "Note fictive")
+        precondition(reportRecord["userEmail"] == nil && reportRecord["messageTranscript"] == nil)
+        do {
+            _ = try KutanaModerationReport.Draft(subject: .appProblem, reason: .technical, details: "  ")
+            fatalError("Must describe the technical issue")
+        } catch KutanaModerationReport.Rejection.invalidDetails {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }
