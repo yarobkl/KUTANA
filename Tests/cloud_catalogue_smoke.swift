@@ -263,6 +263,21 @@ import UniformTypeIdentifiers
         } catch KutanaPrivateSellerArchive.Rejection.notConfirmed {}
         let archiveReceipt = try await archive.preserve(snapshot, confirmed: true, expectedRevision: "prior-revision")
         precondition(archiveReceipt.revision == "new-revision")
+        let journalRecord = try KutanaPrivateSellerArchive.makeRecord(snapshot, in: KutanaPrivateSellerArchive.zone())
+        let restoredIntent = try KutanaPrivateSellerArchive.decodeIntent(record: journalRecord,
+                                         requestedID: journalRecord.recordID, listingID: listingID, revision: "revision-1")
+        precondition(restoredIntent.lifecycle.operationID == archiveIntent.operationID)
+        precondition(restoredIntent.lifecycle.next == .savePrivateSnapshot)
+        do {
+            _ = try KutanaPrivateSellerArchive.decodeIntent(record: journalRecord,
+                                             requestedID: publicListing.recordID, listingID: listingID, revision: "revision-1")
+            fatalError("Public record identifier crossed archive boundary")
+        } catch KutanaPrivateSellerArchive.Rejection.invalidScope {}
+        let otherAccount = CKRecord.ID(recordName: "unrelated-fixture-account")
+        do {
+            _ = try await archive.recoverIntent(listingID: listingID, expectedOwner: otherAccount)
+            fatalError("Must not recover listing from a different account")
+        } catch KutanaPrivateSellerArchive.Rejection.invalidScope {}
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

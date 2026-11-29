@@ -14,6 +14,11 @@ actor KutanaPrivateSellerArchive {
         let photos: [KutanaListingPhotoDraft]
     }
 
+    struct StoredIntent: Sendable {
+        let lifecycle: KutanaSellerLifecycle
+        let revision: String
+    }
+
     struct Receipt: Sendable {
         let id: CKRecord.ID
         let creator: CKRecord.ID?
@@ -22,13 +27,16 @@ actor KutanaPrivateSellerArchive {
 
     private let accountStatus: () async throws -> CKAccountStatus
     private let userID: () async throws -> CKRecord.ID
+    private let loadPrivateRecord: ((CKRecord.ID, [String]) async throws -> CKRecord?)?
     private let savePrivateRecord: (CKRecord, CKRecordZone, String?) async throws -> Receipt
 
     init(accountStatus: @escaping () async throws -> CKAccountStatus,
          userID: @escaping () async throws -> CKRecord.ID,
+         loadPrivateRecord: ((CKRecord.ID, [String]) async throws -> CKRecord?)? = nil,
          savePrivateRecord: @escaping (CKRecord, CKRecordZone, String?) async throws -> Receipt) {
         self.accountStatus = accountStatus
         self.userID = userID
+        self.loadPrivateRecord = loadPrivateRecord
         self.savePrivateRecord = savePrivateRecord
     }
 
@@ -65,10 +73,44 @@ actor KutanaPrivateSellerArchive {
         return saved
     }
 
+    /// Resume a known listing operation without downloading photographs or
+    /// reusing an old intent owned by another iCloud account.
+    func recoverIntent(listingID: UUID, expectedOwner: CKRecord.ID) async throws -> StoredIntent {
+        guard try await accountStatus() == .available else { throw Rejection.iCloudUnavailable }
+        guard try await userID() == expectedOwner else { throw Rejection.invalidScope }
+        let id = CKRecord.ID(recordName: listingID.uuidString.lowercased(), zoneID: Self.zone().zoneID)
+        guard let fetch = loadPrivateRecord, let record = try await fetch(id, ["operation", "lifecycleState"])
+        else { throw Rejection.unknownArchive }
+        guard record.creatorUserRecordID == expectedOwner else { throw Rejection.invalidScope }
+        return try Self.decodeIntent(record: record, requestedID: id, listingID: listingID)
+    }
+
+    static func decodeIntent(record: CKRecord, requestedID: CKRecord.ID, listingID: UUID,
+                             revision: String? = nil) throws -> StoredIntent {
+        guard record.recordType == "PrivateSellerListing", record.recordID == requestedID,
+              record.recordID.zoneID == Self.zone().zoneID,
+              let version = revision ?? record.recordChangeTag, !version.isEmpty,
+              let bytes = record["operation"] as? Data else { throw Rejection.invalidScope }
+        let lifecycle = try JSONDecoder().decode(KutanaSellerLifecycle.self, from: bytes)
+        guard lifecycle.listingID == listingID,
+              record["lifecycleState"] as? String == lifecycle.originalState.rawValue else {
+            throw Rejection.invalidScope
+        }
+        return StoredIntent(lifecycle: lifecycle, revision: version)
+    }
+
     static func live(container: CKContainer) -> KutanaPrivateSellerArchive {
         KutanaPrivateSellerArchive(
             accountStatus: { try await container.accountStatus() },
             userID: { try await container.userRecordID() },
+            loadPrivateRecord: { id, keys in
+                let result = try await container.privateCloudDatabase.records(for: [id], desiredKeys: keys)
+                do {
+                    return try result[id]?.get()
+                } catch let error as CKError where error.code == .unknownItem {
+                    return nil
+                }
+            },
             savePrivateRecord: { pending, zone, revision in
                 guard pending.recordID.zoneID == zone.zoneID, pending.recordType == "PrivateSellerListing" else {
                     throw Rejection.invalidScope
