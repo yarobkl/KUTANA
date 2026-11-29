@@ -363,6 +363,20 @@ import UniformTypeIdentifiers
             _ = try await invalidWriter.send(messageReview, confirmed: true)
             fatalError("A reader must not be able to write")
         } catch KutanaPrivateMessage.Rejection.wrongParticipant {}
+        let candidate = UUID()
+        let otherCandidate = UUID()
+        let ownApplication = ApplicationRecord(id: UUID(), job_id: offer.id, candidate_id: candidate,
+                                                status: .submitted, created_at: now)
+        let anotherApplication = ApplicationRecord(id: UUID(), job_id: offer.id, candidate_id: otherCandidate,
+                                                    status: .submitted, created_at: now)
+        precondition(KutanaContactPolicy.forJob(offer, member: candidate, privateApplication: nil) == nil)
+        precondition(KutanaContactPolicy.forJob(offer, member: candidate, privateApplication: anotherApplication) == nil)
+        precondition(KutanaContactPolicy.forJob(offer, member: candidate, privateApplication: ownApplication)
+                     == .followUp(job: offer.id, application: ownApplication.id, recruiter: offer.author_id))
+        precondition(KutanaContactPolicy.forListing(decodedPublic, member: nil, now: now) == nil)
+        precondition(KutanaContactPolicy.forListing(decodedPublic, member: publicAuthor, now: now) == nil)
+        precondition(KutanaContactPolicy.forListing(decodedPublic, member: candidate, now: now)
+                     == .listing(id: listingID, seller: publicAuthor))
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
 }

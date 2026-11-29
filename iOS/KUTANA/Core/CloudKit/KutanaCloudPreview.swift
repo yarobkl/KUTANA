@@ -16,6 +16,11 @@ struct KutanaCloudPreview: View {
     @State private var marketSearch = ""
     @State private var showListingComposer = false
     @State private var reportSheet: ReportItem?
+    @State private var contactSheet: ContactItem?
+    private struct ContactItem: Identifiable {
+        let id = UUID()
+        let target: KutanaContactPolicy.Target
+    }
     private struct ReportItem: Identifiable {
         let id = UUID()
         let subject: KutanaModerationReport.Subject
@@ -90,6 +95,7 @@ struct KutanaCloudPreview: View {
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
         .sheet(item: $reportSheet) { item in KutanaReportSheet(subject: item.subject) }
+        .sheet(item: $contactSheet) { item in KutanaContactSheet(target: item.target) }
         .task { await refreshIdentity() }
         .task { if identity != nil { await appleSession.restore() } }
         .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
@@ -137,7 +143,7 @@ struct KutanaCloudPreview: View {
                     detail(title: job.title, subtitle: job.company,
                            label: job.contract_type, city: job.city,
                            description: job.description, heading: "L’offre",
-                           symbol: "briefcase.fill", id: id, bookmarks: $savedJobs)
+                           symbol: "briefcase.fill", id: id, bookmarks: $savedJobs, contact: fixtureContact(job: job))
                 } else {
                     ContentUnavailableView("Offre indisponible", systemImage: "briefcase")
                 }
@@ -203,7 +209,7 @@ struct KutanaCloudPreview: View {
                            label: item.category, city: item.city,
                            description: item.description, heading: "Description",
                            symbol: categorySymbol(item.category), id: id, bookmarks: $savedListings,
-                           hasPhotos: item.photo_count.map { $0 > 0 } == true)
+                           hasPhotos: item.photo_count.map { $0 > 0 } == true, contact: fixtureContact(listing: item))
                 } else {
                     ContentUnavailableView("Annonce indisponible", systemImage: "tag")
                 }
@@ -312,11 +318,11 @@ struct KutanaCloudPreview: View {
                 case .job(let job):
                     detail(title: job.title, subtitle: job.company, label: job.contract_type, city: job.city,
                            description: job.description, heading: "L’offre", symbol: "briefcase.fill",
-                           id: job.id, bookmarks: $savedJobs)
+                           id: job.id, bookmarks: $savedJobs, contact: fixtureContact(job: job))
                 case .listing(let item):
                     detail(title: item.title, subtitle: price(item.price_xaf), label: item.category, city: item.city,
                            description: item.description, heading: "Description", symbol: categorySymbol(item.category),
-                           id: item.id, bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true)
+                           id: item.id, bookmarks: $savedListings, hasPhotos: item.photo_count.map { $0 > 0 } == true, contact: fixtureContact(listing: item))
                 }
             }
             .refreshable { await reloadBookmarks() }
@@ -421,9 +427,35 @@ struct KutanaCloudPreview: View {
         .accessibilityElement(children: .combine)
     }
 
+    // No synthetic users or application proofs in device/Release builds.
+    private func fixtureContact(job: JobRecord) -> KutanaContactPolicy.Target? {
+        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-kutanaVisualQA"), args.contains("-kutanaAppliedContact") {
+            let member = UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 97))
+            let proof = ApplicationRecord(id: UUID(), job_id: job.id, candidate_id: member,
+                                          status: .submitted, created_at: .now)
+            return KutanaContactPolicy.forJob(job, member: member, privateApplication: proof)
+        }
+        #endif
+        return nil
+    }
+
+    private func fixtureContact(listing: ListingRecord) -> KutanaContactPolicy.Target? {
+        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-kutanaVisualQA"), args.contains("-kutanaListingContact") {
+            let member = UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 97))
+            return KutanaContactPolicy.forListing(listing, member: member)
+        }
+        #endif
+        return nil
+    }
+
     private func detail(title: String, subtitle: String, label: String, city: String,
                         description: String, heading: String, symbol: String,
-                        id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false) -> some View {
+                        id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false,
+                        contact: KutanaContactPolicy.Target? = nil) -> some View {
         let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
         return List {
             if hasPhotos, let catalogue {
@@ -448,6 +480,17 @@ struct KutanaCloudPreview: View {
                 Label(label, systemImage: symbol)
             }
             Section(heading) { Text(description).textSelection(.enabled) }
+            if let contact {
+                Section {
+                    Button { contactSheet = .init(target: contact) } label: {
+                        switch contact {
+                        case .listing: Label("Contacter le vendeur", systemImage: "bubble.left")
+                        case .followUp: Label("Relancer ma candidature", systemImage: "bubble.left")
+                        }
+                    }
+                    .accessibilityIdentifier("kutana-private-contact")
+                }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             Button {

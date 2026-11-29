@@ -138,6 +138,34 @@ final class KutanaUXTests: XCTestCase {
         XCTAssertFalse(app.buttons["Envoyer"].exists)
     }
 
+    func testMarketplaceContactUsesEditableAvailabilityQuestion() {
+        let app = launch(["-kutanaMarket", "-kutanaDetail", "-kutanaListingContact"])
+        let contact = app.buttons["kutana-private-contact"]
+        XCTAssertTrue(contact.waitForExistence(timeout: 8))
+        for _ in 0..<3 where !contact.isHittable { app.swipeUp() }
+        contact.tap()
+        XCTAssertTrue(app.navigationBars["Contacter le vendeur"].waitForExistence(timeout: 5))
+        let field = app.descendants(matching: .any)["kutana-contact-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue((field.value as? String)?.contains("toujours disponible") == true)
+        app.buttons["kutana-contact-review"].tap()
+        XCTAssertTrue(app.staticTexts["kutana-contact-not-sent"].waitForExistence(timeout: 5))
+    }
+
+    func testJobFollowUpRequiresPriorApplication() {
+        let app = launch(["-kutanaDetail"])
+        XCTAssertTrue(app.buttons["kutana-save-favorite"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["kutana-private-contact"].exists)
+        app.terminate()
+        app.launchArguments = ["-kutanaVisualQA", "-kutanaDetail", "-kutanaAppliedContact"]
+        app.launch()
+        let relaunch = app.buttons["kutana-private-contact"]
+        XCTAssertTrue(relaunch.waitForExistence(timeout: 8))
+        for _ in 0..<3 where !relaunch.isHittable { app.swipeUp() }
+        relaunch.tap()
+        XCTAssertTrue(app.navigationBars["Relancer ma candidature"].waitForExistence(timeout: 5))
+    }
+
     func testSavingThenRemovingListingSurvivesRelaunch() {
         let app = launch(["-kutanaMarket", "-kutanaDetail"])
         let bookmark = app.buttons["kutana-save-favorite"]
