@@ -67,13 +67,13 @@ jobs:
           trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
           sleep 1
           kill -0 "$recorder"
-          xcrun simctl launch "$device" fr.yaroconsulting.kutana &
-          launcher=$!
-          for index in {01..12}; do
+          xcrun simctl launch "$device" fr.yaroconsulting.kutana -kutanaVisualQA -kutanaMarket
+          for index in 1 2 3 4 5; do
             xcrun simctl io "$device" screenshot "$output/frame-$index.png"
-            sleep 0.12
+            sleep 0.2
           done
-          wait "$launcher"
+          xcrun simctl spawn "$device" launchctl list | grep -F fr.yaroconsulting.kutana || true
+          xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "KUTANANative" AND (messageType == error OR messageType == fault)' > "$output/launch-diagnostics.txt" || true
           xcrun simctl io "$device" screenshot "$output/settled.png"
           kill -INT "$recorder"
           wait "$recorder" || true
