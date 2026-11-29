@@ -27,7 +27,7 @@ struct RootView: View {
                 .tabItem { Label("Profil", systemImage: "person.crop.circle") }
                 .badge(unreadNotifications).tag(4)
         }
-        .tint(KutanaTheme.blue)
+        .tint(KutanaTheme.accent)
         .sensoryFeedback(.selection, trigger: selection)
         .task {
             while !Task.isCancelled {
@@ -117,7 +117,7 @@ struct PublishView: View {
         HStack(spacing: 15) {
             Image(systemName: symbol)
                 .font(.system(size: 23, weight: .regular))
-                .foregroundStyle(KutanaTheme.blue)
+                .foregroundStyle(KutanaTheme.accent)
                 .frame(width: 30)
                 .accessibilityHidden(true)
             Text(title).font(.headline).foregroundStyle(.primary)

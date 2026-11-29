@@ -1,8 +1,17 @@
 import SwiftUI
 
 enum KutanaTheme {
-    static let blue = Color(red: 0.145, green: 0.388, blue: 0.922)
-    static let ink = Color(red: 0.04, green: 0.08, blue: 0.18)
+    static let accent = Color("AccentColor")
+    static let champagne = Color(red: 0.953, green: 0.867, blue: 0.722)
+    static let copperLight = Color(red: 0.82, green: 0.624, blue: 0.404)
+    static let copper = Color(red: 0.50, green: 0.31, blue: 0.18)
+    static let copperDeep = Color(red: 0.36, green: 0.205, blue: 0.115)
+    static let ink = Color(red: 0.154, green: 0.106, blue: 0.079)
+    static let warmGradient = LinearGradient(
+        colors: [champagne, copperLight, Color(red: 0.55, green: 0.33, blue: 0.212)],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let copperGradient = LinearGradient(
+        colors: [copper, copperDeep], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let canvas = Color(uiColor: .systemBackground)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
 }
@@ -124,7 +133,7 @@ struct KutanaPrimaryButton: View {
             Text(title).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 15)
         }
         .buttonStyle(.borderedProminent)
-        .tint(KutanaTheme.blue)
+        .tint(KutanaTheme.copper)
         .controlSize(.large)
     }
 }
@@ -173,11 +182,11 @@ struct KutanaFilterChip: View {
             }
         }
         .font(.subheadline.weight(active ? .semibold : .regular))
-        .foregroundStyle(active ? KutanaTheme.blue : Color.primary)
+        .foregroundStyle(active ? KutanaTheme.accent : Color.primary)
         .padding(.horizontal, 15)
         .frame(minHeight: 38)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-        .overlay(Capsule().strokeBorder(active ? KutanaTheme.blue : Color(uiColor: .separator).opacity(0.5), lineWidth: 1))
+        .overlay(Capsule().strokeBorder(active ? KutanaTheme.accent : Color(uiColor: .separator).opacity(0.5), lineWidth: 1))
     }
 }
 
@@ -209,8 +218,7 @@ struct KutanaFeatureHero: View {
     var body: some View {
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(LinearGradient(colors: [KutanaTheme.blue, Color(red: 0.055, green: 0.22, blue: 0.62)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(KutanaTheme.copperGradient)
             Circle().stroke(.white.opacity(0.17), lineWidth: 1)
                 .frame(width: 190, height: 190).offset(x: 225, y: -68)
             Circle().stroke(.white.opacity(0.12), lineWidth: 1)

@@ -20,7 +20,7 @@ struct KutanaCatalogueHero: View {
                 .font(.caption.weight(.semibold))
                 .textCase(.uppercase)
                 .tracking(1)
-                .foregroundStyle(Color(red: 0.69, green: 0.83, blue: 1))
+                .foregroundStyle(KutanaTheme.champagne)
             Text(title)
                 .font((compact ? Font.title2 : .largeTitle).weight(.bold))
                 .accessibilityAddTraits(.isHeader)
@@ -33,8 +33,8 @@ struct KutanaCatalogueHero: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack(alignment: .trailing) {
-                LinearGradient(colors: [Color(red: 0.055, green: 0.092, blue: 0.22),
-                                        Color(red: 0.10, green: 0.19, blue: 0.43)],
+                LinearGradient(colors: [KutanaTheme.ink,
+                                        KutanaTheme.copperDeep],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 if !typeSize.isAccessibilitySize {
                     GeometryReader { geometry in
@@ -49,7 +49,7 @@ struct KutanaCatalogueHero: View {
                             p.addLine(to: CGPoint(x: x * 0.64, y: y * 0.52))
                             p.closeSubpath()
                         }
-                        .fill(LinearGradient(colors: [.blue.opacity(0.39), .cyan.opacity(0.04)],
+                        .fill(LinearGradient(colors: [KutanaTheme.copperLight.opacity(0.32), KutanaTheme.champagne.opacity(0.05)],
                                              startPoint: .trailing, endPoint: .leading))
                     }
                     .opacity(ornamentPresented ? 1 : 0.55)

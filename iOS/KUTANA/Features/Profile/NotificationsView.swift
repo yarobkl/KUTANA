@@ -20,14 +20,14 @@ struct NotificationsView: View {
                 } label: {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: item.kind == "message" ? "bubble.left.fill" : "briefcase.fill")
-                            .foregroundStyle(KutanaTheme.blue)
+                            .foregroundStyle(KutanaTheme.accent)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(item.title).fontWeight(item.read_at == nil ? .bold : .regular)
                             Text(item.body).font(.subheadline).foregroundStyle(.secondary)
                             Text(item.created_at, style: .relative).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        if item.read_at == nil { Circle().fill(KutanaTheme.blue).frame(width: 7, height: 7) }
+                        if item.read_at == nil { Circle().fill(KutanaTheme.accent).frame(width: 7, height: 7) }
                     }
                 }.buttonStyle(.plain)
             }

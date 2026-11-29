@@ -1,16 +1,16 @@
 {
   "colors": [
     {
+      "idiom": "universal",
       "color": {
         "color-space": "srgb",
         "components": {
-          "alpha": "1.000",
-          "red": "0.025",
-          "green": "0.045",
-          "blue": "0.110"
+          "red": "0.1490",
+          "green": "0.1176",
+          "blue": "0.0824",
+          "alpha": "1.0000"
         }
-      },
-      "idiom": "universal"
+      }
     }
   ],
   "info": {

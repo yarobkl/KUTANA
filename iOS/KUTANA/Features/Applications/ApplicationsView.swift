@@ -30,7 +30,7 @@ struct ApplicationsView: View {
                         Text(item.jobs?.title ?? "Offre indisponible").font(.headline)
                         if let company = item.jobs?.company { Text(company).font(.subheadline) }
                         Text(item.status.frenchLabel)
-                            .font(.subheadline.bold()).foregroundStyle(KutanaTheme.blue)
+                            .font(.subheadline.bold()).foregroundStyle(KutanaTheme.accent)
                         Button {
                             Task { await openConversation(for: item.id) }
                         } label: {
@@ -196,7 +196,7 @@ struct ReceivedApplicationsView: View {
                             .font(.subheadline)
                         Label(item.status.frenchLabel, systemImage: "person.text.rectangle")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(KutanaTheme.blue)
+                            .foregroundStyle(KutanaTheme.accent)
                         Text(item.created_at, style: .date)
                             .font(.caption).foregroundStyle(.secondary)
                         HStack(spacing: 16) {

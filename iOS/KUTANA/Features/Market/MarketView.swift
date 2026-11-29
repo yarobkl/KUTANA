@@ -143,12 +143,12 @@ struct MarketView: View {
                     Text(item.title).font(.headline)
                     if favoriteIDs.contains(item.id.uuidString.lowercased()) {
                         Image(systemName: "heart.fill")
-                            .foregroundStyle(KutanaTheme.blue)
+                            .foregroundStyle(KutanaTheme.accent)
                             .accessibilityLabel("En favori")
                     }
                 }
                 Text(KutanaFormat.xaf(item.price_xaf))
-                    .font(.headline).foregroundStyle(KutanaTheme.blue)
+                    .font(.headline).foregroundStyle(KutanaTheme.accent)
                 if item.status == "sold" {
                     Text("Vendu").font(.caption.bold()).foregroundStyle(.secondary)
                 }
@@ -217,7 +217,7 @@ private struct ListingDetailView: View {
                 }
                 Text(item.title).font(.largeTitle.bold())
                 Text(KutanaFormat.xaf(item.price_xaf))
-                    .font(.title2.bold()).foregroundStyle(KutanaTheme.blue)
+                    .font(.title2.bold()).foregroundStyle(KutanaTheme.accent)
                 if item.status == "sold" {
                     Label("Article vendu", systemImage: "checkmark.circle.fill")
                         .font(.headline).foregroundStyle(.secondary)

@@ -87,7 +87,7 @@ struct KutanaChatView: View {
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
-                                .background(isMine(message) ? KutanaTheme.blue : Color(.secondarySystemBackground),
+                                .background(isMine(message) ? KutanaTheme.copper : Color(.secondarySystemBackground),
                                             in: RoundedRectangle(cornerRadius: 16))
                                 if !isMine(message) { Spacer(minLength: 50) }
                             }.id(message.id)

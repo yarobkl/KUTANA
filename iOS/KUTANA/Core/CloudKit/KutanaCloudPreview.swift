@@ -142,6 +142,7 @@ struct KutanaCloudPreview: View {
             favoritesTab.tabItem { Label("Favoris", systemImage: "heart") }.tag(Tab.favorites)
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
+        .tint(KutanaTheme.accent)
         .sheet(item: $reportSheet) { item in KutanaReportSheet(subject: item.subject) }
         .sheet(item: $contactSheet) { item in KutanaContactSheet(target: item.target) }
         .task { await refreshIdentity() }
@@ -471,7 +472,7 @@ struct KutanaCloudPreview: View {
                     .font(.caption.weight(.black))
                     .foregroundStyle(.white)
                     .padding(5)
-                    .background(.blue, in: RoundedRectangle(cornerRadius: 5))
+                    .background(KutanaTheme.copperGradient, in: RoundedRectangle(cornerRadius: 5))
                     .accessibilityHidden(true)
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }

@@ -93,7 +93,7 @@ struct JobsView: View {
                             HStack(alignment: .top, spacing: 14) {
                                 Image(systemName: "building.2.crop.circle")
                                     .font(.system(size: 25, weight: .light))
-                                    .foregroundStyle(KutanaTheme.blue)
+                                    .foregroundStyle(KutanaTheme.accent)
                                     .frame(width: 48, height: 48)
                                     .background(Color(.secondarySystemGroupedBackground),
                                                 in: RoundedRectangle(cornerRadius: 13))
@@ -112,7 +112,7 @@ struct JobsView: View {
                                             .fontWeight(.semibold)
                                     }
                                     .font(.caption)
-                                    .foregroundStyle(KutanaTheme.blue)
+                                    .foregroundStyle(KutanaTheme.accent)
                                 }
                             }
                             .padding(.vertical, 9)

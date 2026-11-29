@@ -38,7 +38,7 @@ struct WelcomeFlow: View {
                 .toolbar(.hidden, for: .navigationBar)
             }
         }
-        .tint(KutanaTheme.blue)
+        .tint(KutanaTheme.accent)
         .overlay {
             if !splashFinished {
                 KutanaSplashView {
@@ -105,7 +105,7 @@ private struct KutanaSplashView: View {
 
                 BottomWaveShape()
                     .fill(LinearGradient(
-                        colors: [KutanaTheme.blue, Color(red: 0.02, green: 0.25, blue: 0.85)],
+                        colors: [KutanaTheme.copper, KutanaTheme.copperDeep],
                         startPoint: .topLeading, endPoint: .bottomTrailing
                     ))
                     .frame(height: min(240, max(155, proxy.size.height * 0.28)))
@@ -118,7 +118,7 @@ private struct KutanaSplashView: View {
                         .scaledToFit()
                         .frame(width: side, height: side)
                         .clipShape(RoundedRectangle(cornerRadius: side * 0.23, style: .continuous))
-                        .shadow(color: KutanaTheme.blue.opacity(0.22), radius: 15, x: 0, y: 9)
+                        .shadow(color: KutanaTheme.accent.opacity(0.22), radius: 15, x: 0, y: 9)
                         .offset(y: logoOffset)
                         .scaleEffect(logoScale)
 
@@ -242,7 +242,7 @@ private struct KutanaIntroductionView: View {
             }
             .frame(maxWidth: .infinity).frame(height: 320)
             HStack(spacing: 9) {
-                Circle().fill(KutanaTheme.blue).frame(width: 9, height: 9)
+                Circle().fill(KutanaTheme.accent).frame(width: 9, height: 9)
                 Circle().fill(.gray.opacity(0.25)).frame(width: 9, height: 9)
                 Circle().fill(.gray.opacity(0.25)).frame(width: 9, height: 9)
             }.frame(maxWidth: .infinity).padding(.top, 14)
