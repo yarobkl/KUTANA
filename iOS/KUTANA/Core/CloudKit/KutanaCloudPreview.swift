@@ -16,7 +16,6 @@ struct KutanaCloudPreview: View {
     @State private var marketSearch = ""
     @State private var showListingComposer = false
     @State private var fixtureSignedIn = false
-    @State private var welcomeAccountKey: String?
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -129,7 +128,7 @@ struct KutanaCloudPreview: View {
                 fixtureSignedIn = true
             })
         }
-        return KutanaPublicationAuth(ready: { publicationAuthorized }, complete: finishAppleSignIn)
+        return KutanaPublicationAuth(ready: { publicationAuthorized }, complete: appleSession.consume)
     }
 
     private var listingPublication: KutanaListingSubmission? {
@@ -376,46 +375,9 @@ struct KutanaCloudPreview: View {
         }
     }
 
-    private var welcomeFixtureKey: String? {
-        #if targetEnvironment(simulator)
-        if identity == nil,
-           let id = ProcessInfo.processInfo.environment["KUTANA_WELCOME_UI_TEST"],
-           UUID(uuidString: id) != nil {
-            return "fixture-" + id
-        }
-        #endif
-        return nil
-    }
-
-    @MainActor private func finishAppleSignIn(_ result: Result<ASAuthorization, any Error>) {
-        appleSession.consume(result)
-        guard case .success = result, appleSession.state == .signedIn,
-              let key = appleSession.profileKey else { return }
-        prepareWelcome(for: key)
-    }
-
-    private func prepareWelcome(for key: String) {
-        if !UserDefaults.standard.bool(forKey: "kutana.welcome.v1." + key) {
-            welcomeAccountKey = key
-        }
-    }
-
     private var accountTab: some View {
         NavigationStack {
             List {
-                if let key = welcomeAccountKey,
-                   key == appleSession.profileKey || key == welcomeFixtureKey {
-                    KutanaFirstWelcome {
-                        UserDefaults.standard.set(true, forKey: "kutana.welcome.v1." + key)
-                        welcomeAccountKey = nil
-                    }
-                }
-                #if targetEnvironment(simulator)
-                if let key = welcomeFixtureKey {
-                    Button("Connexion de test") { prepareWelcome(for: key) }
-                        .accessibilityIdentifier("kutana-welcome-test-login")
-                }
-                #endif
                 #if targetEnvironment(simulator)
                 if identity == nil,
                    let token = ProcessInfo.processInfo.environment["KUTANA_PROFILE_UI_TEST"],
@@ -441,7 +403,7 @@ struct KutanaCloudPreview: View {
                         Label("Connecté avec Apple", systemImage: "checkmark.circle")
                         Button("Déconnecter le compte Apple", action: appleSession.signOut)
                     case .signedOut, .temporarilyUnavailable:
-                        SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: finishAppleSignIn)
+                        SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
                             .frame(height: 44)
                         if appleSession.state == .temporarilyUnavailable {
                             Text("Connexion Apple temporairement indisponible.").font(.footnote)
