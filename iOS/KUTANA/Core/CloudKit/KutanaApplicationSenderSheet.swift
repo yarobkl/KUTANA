@@ -11,15 +11,17 @@ struct KutanaApplicationSenderSheet: View {
     let jobTitle: String
     let recruiterLabel: String
     let expectedProfileKey: String
+    let useSyntheticPDF: Bool
     let isCurrentAppleSession: @MainActor (String) -> Bool
     private let transfer = KutanaPrivateApplicationTransfer()
 
     init(jobID: UUID, jobTitle: String, recruiterLabel: String, expectedProfileKey: String,
-         isCurrentAppleSession: @escaping @MainActor (String) -> Bool) {
+         useSyntheticPDF: Bool = false, isCurrentAppleSession: @escaping @MainActor (String) -> Bool) {
         self.jobID = jobID
         self.jobTitle = jobTitle
         self.recruiterLabel = recruiterLabel
         self.expectedProfileKey = expectedProfileKey
+        self.useSyntheticPDF = useSyntheticPDF
         self.isCurrentAppleSession = isCurrentAppleSession
     }
 
@@ -28,7 +30,10 @@ struct KutanaApplicationSenderSheet: View {
     @State private var importing = false
     @State private var confirmation = false
     @State private var busy = false
+    @State private var localPDF: KutanaApplicationPDF?
     @State private var review: KutanaPrivateApplicationTransfer.Review?
+    @State private var checkingRecruiter = false
+    @State private var canRetryRecruiter = false
     @State private var invitation: KutanaPrivateApplicationTransfer.PendingInvitation?
     @State private var offerReview: SharePreview?
     @State private var message: String?
@@ -51,19 +56,17 @@ struct KutanaApplicationSenderSheet: View {
                 }
 
                 Section("CV au format PDF") {
-                    if let review {
+                    if let localPDF {
                         // Only show the measured page count; not a filename or PDF
                         // content in the app switcher or screen capture.
-                        Label("\(review.pageCount) page(s) · PDF vérifié", systemImage: "doc.text")
+                        Label("\(localPDF.pageCount) \(localPDF.pageCount == 1 ? "page" : "pages") · PDF vérifié sur cet iPhone", systemImage: "doc.text")
                             .privacySensitive()
+                            .accessibilityIdentifier("kutana-application-local-pdf")
                     }
 
                     if !closedForAccount && invitation == nil {
                         if !confirmationUnavailable {
-                            Button(review == nil ? "Choisir un CV" : "Remplacer le CV") {
-                                guard hasCurrentAppleSession else { invalidateAccount(); return }
-                                importing = true
-                            }
+                            Button(localPDF == nil ? "Choisir un CV" : "Remplacer le CV", action: selectFile)
                             .disabled(busy)
                             .accessibilityIdentifier("kutana-application-import-cv")
 
@@ -71,6 +74,10 @@ struct KutanaApplicationSenderSheet: View {
                                 Button("Confirmer la candidature") { confirmation = true }
                                     .disabled(busy)
                                     .accessibilityIdentifier("kutana-application-confirm")
+                            } else if localPDF != nil && canRetryRecruiter {
+                                Button("Revérifier le recruteur", action: retryRecruiter)
+                                    .disabled(busy)
+                                    .accessibilityIdentifier("kutana-application-retry-recruiter")
                             }
                         }
                         Text("8 Mo et 15 pages maximum. Le fichier n’est pas publié dans l’offre.")
@@ -89,8 +96,13 @@ struct KutanaApplicationSenderSheet: View {
                     }
                 }
 
-                if busy { Section { ProgressView("Vérification en cours…") } }
-                if let message { Section { Text(message).foregroundStyle(.secondary) } }
+                if busy { Section { ProgressView(checkingRecruiter ? "Vérification du recruteur…" : "Traitement en cours…") } }
+                if let message {
+                    Section {
+                        Text(message).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("kutana-application-status")
+                    }
+                }
             }
             .navigationTitle("Postuler")
             .navigationBarTitleDisplayMode(.inline)
@@ -134,40 +146,112 @@ struct KutanaApplicationSenderSheet: View {
         !expectedProfileKey.isEmpty && !closedForAccount && isCurrentAppleSession(expectedProfileKey)
     }
 
-    @MainActor private func handleFile(_ result: Result<[URL], any Error>) {
+    @MainActor private func selectFile() {
         guard hasCurrentAppleSession else { invalidateAccount(); return }
-        guard !busy, !confirmationUnavailable, invitation == nil,
-              case .success(let selected) = result, selected.count == 1,
-              let url = selected.first else { return }
+        guard !busy else { return }
+        #if targetEnvironment(simulator)
+        if useSyntheticPDF {
+            // Exercise the same bounded file-coordination/PDF validation path
+            // without a personal document or a real recipient.
+            do {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+                let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 144, height: 144))
+                try renderer.writePDF(to: url) { context in
+                    context.beginPage()
+                    context.cgContext.setFillColor(UIColor.black.cgColor)
+                    context.cgContext.fill(CGRect(x: 12, y: 12, width: 80, height: 8))
+                }
+                handleFile(.success([url]), deleteSyntheticFile: true)
+            } catch {
+                message = Self.documentMessage(error)
+            }
+            return
+        }
+        #endif
+        importing = true
+    }
+
+    @MainActor private func handleFile(_ result: Result<[URL], any Error>) {
+        handleFile(result, deleteSyntheticFile: false)
+    }
+
+    @MainActor private func handleFile(_ result: Result<[URL], any Error>, deleteSyntheticFile: Bool) {
+        guard hasCurrentAppleSession else { invalidateAccount(); return }
+        guard !busy, !confirmationUnavailable, invitation == nil else { return }
+        let url: URL
+        switch result {
+        case .failure(let error):
+            let cocoa = error as NSError
+            if cocoa.domain != NSCocoaErrorDomain || cocoa.code != CocoaError.Code.userCancelled.rawValue {
+                message = Self.documentMessage(error)
+            }
+            return
+        case .success(let selected):
+            guard selected.count == 1, let file = selected.first else { return }
+            url = file
+        }
+        localPDF = nil
         review = nil
+        canRetryRecruiter = false
         busy = true
         message = nil
         let token = generation
         task = Task { @MainActor in
-            defer { if generation == token { busy = false; task = nil } }
+            defer { if generation == token { busy = false; checkingRecruiter = false; task = nil } }
             do {
                 let worker = Task.detached(priority: .userInitiated) {
-                    try Self.readPDF(url)
+                    defer { if deleteSyntheticFile { try? FileManager.default.removeItem(at: url) } }
+                    return try Self.readPDF(url)
                 }
                 let pdf = try await withTaskCancellationHandler {
                     try await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
+                } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 guard generation == token, hasCurrentAppleSession else { return }
-                let approved = try await transfer.review(jobID: jobID, pdf: pdf)
-                try Task.checkCancellation()
-                guard generation == token, hasCurrentAppleSession,
-                      approved.jobID == jobID else { return }
-                review = approved
+                localPDF = pdf
+                await verifyRecruiter(pdf, token: token)
             } catch is CancellationError {
                 // Lifecycle/account cancellation should not leave stale state behind.
             } catch {
                 if generation == token && hasCurrentAppleSession {
-                    message = Self.reviewMessage(error)
+                    message = Self.documentMessage(error)
                 }
             }
+        }
+    }
+
+    @MainActor private func retryRecruiter() {
+        guard hasCurrentAppleSession else { invalidateAccount(); return }
+        guard !busy, canRetryRecruiter, let localPDF else { return }
+        busy = true
+        message = nil
+        let token = generation
+        task = Task { @MainActor in
+            defer { if generation == token { busy = false; checkingRecruiter = false; task = nil } }
+            await verifyRecruiter(localPDF, token: token)
+        }
+    }
+
+    @MainActor private func verifyRecruiter(_ pdf: KutanaApplicationPDF, token: UUID) async {
+        checkingRecruiter = true
+        do {
+            #if targetEnvironment(simulator)
+            if useSyntheticPDF {
+                let fixtureIdentity = CKRecord.ID(recordName: "synthetic-application-account")
+                try KutanaPrivateApplicationTransfer.validateAccountAndRecipient(applicant: fixtureIdentity, recruiter: fixtureIdentity)
+                return
+            }
+            #endif
+            let approved = try await transfer.review(jobID: jobID, pdf: pdf)
+            try Task.checkCancellation()
+            guard generation == token, hasCurrentAppleSession, approved.jobID == jobID else { return }
+            canRetryRecruiter = false
+            review = approved
+        } catch {
+            guard !Task.isCancelled, generation == token, hasCurrentAppleSession else { return }
+            let explanation = Self.recruiterMessage(error)
+            message = explanation.text
+            canRetryRecruiter = explanation.canRetry
         }
     }
 
@@ -179,7 +263,7 @@ struct KutanaApplicationSenderSheet: View {
         let token = generation
         task = Task { @MainActor in
             defer {
-                if generation == token { busy = false; task = nil; self.review = nil }
+                if generation == token { busy = false; task = nil; self.review = nil; localPDF = nil }
             }
             do {
                 let receipt = try await transfer.prepareInvitation(for: review, confirmed: true)
@@ -224,6 +308,9 @@ struct KutanaApplicationSenderSheet: View {
         busy = false
         importing = false
         confirmation = false
+        checkingRecruiter = false
+        canRetryRecruiter = false
+        localPDF = nil
         review = nil
     }
 
@@ -239,13 +326,37 @@ struct KutanaApplicationSenderSheet: View {
         message = "La session a changé. Ferme cette fiche puis reconnecte-toi pour reprendre."
     }
 
-    nonisolated private static func reviewMessage(_ error: any Error) -> String {
+    nonisolated private static func documentMessage(_ error: any Error) -> String {
         switch error {
         case KutanaApplicationPDF.Rejection.tooLarge: "Le PDF dépasse 8 Mo."
         case KutanaApplicationPDF.Rejection.pageLimit: "Le PDF dépasse 15 pages."
         case KutanaApplicationPDF.Rejection.lockedPDF: "Choisis un PDF non protégé."
         case KutanaApplicationPDF.Rejection.empty, KutanaApplicationPDF.Rejection.invalidPDF: "Choisis un PDF lisible."
-        default: "Impossible de vérifier ce PDF ou le recruteur de cette offre. Réessaie sans envoyer le document ailleurs."
+        default: "Fichiers n’a pas pu ouvrir le PDF. Télécharge-le d’abord sur ton iPhone, puis réessaie."
+        }
+    }
+
+    nonisolated private static func recruiterMessage(_ error: any Error) -> (text: String, canRetry: Bool) {
+        switch error {
+        case KutanaPrivateApplicationTransfer.Rejection.ownOffer:
+            return ("C’est ton offre : tu ne peux pas y postuler. Aucun CV n’a été envoyé.", false)
+        case KutanaPrivateApplicationTransfer.Rejection.accountUnavailable,
+             KutanaPrivateApplicationTransfer.Rejection.wrongAccount:
+            return ("Vérifie ta connexion à iCloud pour continuer. Aucun CV n’a été envoyé.", true)
+        case KutanaCatalogueRecipient.Rejection.invalidTarget:
+            return ("Cette offre n’est plus disponible. Aucun CV n’a été envoyé.", false)
+        case KutanaCatalogueRecipient.Rejection.creatorUnavailable,
+             KutanaPrivateApplicationTransfer.Rejection.invalidAccess:
+            return ("Le recruteur n’est pas joignable pour cette offre. Aucun CV n’a été envoyé.", true)
+        default:
+            if let cloud = error as? CKError {
+                switch cloud.code {
+                case .unknownItem: return ("Cette offre n’est plus disponible. Aucun CV n’a été envoyé.", false)
+                case .notAuthenticated: return ("Connecte-toi à iCloud pour continuer. Aucun CV n’a été envoyé.", true)
+                default: break
+                }
+            }
+            return ("Impossible de vérifier le recruteur pour le moment. Aucun CV n’a été envoyé.", true)
         }
     }
 

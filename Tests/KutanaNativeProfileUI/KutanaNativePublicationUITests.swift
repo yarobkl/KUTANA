@@ -1,7 +1,7 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false, applicationFixture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
@@ -9,6 +9,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
         if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
         if ownListing { app.launchArguments += ["-kutanaOwnListingFixture"] }
+        if applicationFixture { app.launchArguments += ["-kutanaApplicationPDFUITest"] }
         app.launch()
         return app
     }
@@ -223,6 +224,36 @@ final class KutanaNativePublicationUITests: XCTestCase {
         let favorite = app.buttons["kutana-save-favorite"]
         XCTAssertEqual(favorite.label, "Favori enregistré")
         favorite.tap()
+    }
+
+    func testGuestSeesSignInGuidanceOnJobDetail() {
+        let app = launch(market: false, guest: true)
+        let offer = element("kutana-job-00000000-0000-4000-8000-000000000001", in: app)
+        tap(offer, in: app, scroll: true)
+        XCTAssertTrue(app.navigationBars["Détails"].waitForExistence(timeout: 8))
+        let guidance = element("kutana-application-sign-in-hint", in: app)
+        bringIntoView(guidance, in: app)
+        XCTAssertTrue(guidance.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["kutana-application-confirm"].exists)
+    }
+
+    func testSyntheticPDFStaysLocallyVerifiedWhenApplyingToOwnOfferIsBlocked() {
+        let app = launch(market: false, applicationFixture: true)
+        let offer = element("kutana-job-00000000-0000-4000-8000-000000000001", in: app)
+        tap(offer, in: app, scroll: true)
+        tap(app.buttons["kutana-open-application"], in: app, scroll: true)
+        XCTAssertTrue(app.navigationBars["Postuler"].waitForExistence(timeout: 8))
+        tap(app.buttons["kutana-application-import-cv"], in: app)
+        let document = element("kutana-application-local-pdf", in: app)
+        XCTAssertTrue(document.waitForExistence(timeout: 8))
+        XCTAssertTrue(document.label.contains("PDF vérifié sur cet iPhone"))
+        let outcome = element("kutana-application-status", in: app)
+        XCTAssertTrue(outcome.waitForExistence(timeout: 8))
+        XCTAssertTrue(outcome.label.contains("C’est ton offre"))
+        XCTAssertTrue(outcome.label.contains("Aucun CV n’a été envoyé"))
+        XCTAssertFalse(app.buttons["kutana-application-confirm"].exists)
+        XCTAssertFalse(app.buttons["kutana-application-share"].exists)
+        XCTAssertEqual(app.buttons["kutana-application-import-cv"].label, "Remplacer le CV")
     }
 
     func testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory() {

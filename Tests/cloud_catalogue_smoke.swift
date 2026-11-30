@@ -105,6 +105,13 @@ import UniformTypeIdentifiers
         let routedRecipient = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .job,
                                                                     systemCreator: serverCreator, now: now)
         precondition(routedRecipient == serverCreator && job["ownerID"] as? String != routedRecipient.recordName)
+        do {
+            try KutanaPrivateApplicationTransfer.validateAccountAndRecipient(applicant: serverCreator, recruiter: serverCreator)
+            fatalError("The authenticated recruiter may not apply to their own offer")
+        } catch KutanaPrivateApplicationTransfer.Rejection.ownOffer {}
+        try KutanaPrivateApplicationTransfer.validateAccountAndRecipient(
+            applicant: CKRecord.ID(recordName: "synthetic-other-applicant"), recruiter: serverCreator
+        )
         precondition(KutanaCatalogueRecipient.isCurrentAccount(routedRecipient, account: serverCreator))
         precondition(!KutanaCatalogueRecipient.isCurrentAccount(routedRecipient, account: CKRecord.ID(recordName: "another-cloud-creator")))
         do {

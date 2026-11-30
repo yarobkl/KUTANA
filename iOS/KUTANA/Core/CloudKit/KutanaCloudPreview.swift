@@ -829,7 +829,22 @@ struct KutanaCloudPreview: View {
         .accessibilityIdentifier("kutana-contact-listing-seller")
     }
 
+    private var applicationPDFUITest: Bool {
+        #if targetEnvironment(simulator)
+        return catalogue == nil && publishingTest &&
+            ProcessInfo.processInfo.arguments.contains("-kutanaApplicationPDFUITest")
+        #else
+        return false
+        #endif
+    }
+
+    private static let applicationFixtureProfile = "kutana.synthetic.application-ui-profile"
+
     @MainActor private func openPrivateContact(_ action: NativeDetailAction) async {
+        if applicationPDFUITest, case .job(let offer) = action {
+            privateSheet = .init(content: .application(offer, Self.applicationFixtureProfile))
+            return
+        }
         guard appleSession.state == .signedIn, let key = appleSession.profileKey else {
             tab = .account
             return
@@ -880,8 +895,11 @@ struct KutanaCloudPreview: View {
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
         case .application(let job, let key):
+            let fixture = applicationPDFUITest && key == Self.applicationFixtureProfile
             KutanaApplicationSenderSheet(jobID: job.id, jobTitle: job.title, recruiterLabel: job.company,
-                                        expectedProfileKey: key) { candidate in signedIn(as: candidate) }
+                                        expectedProfileKey: key, useSyntheticPDF: fixture) { candidate in
+                fixture ? candidate == Self.applicationFixtureProfile : signedIn(as: candidate)
+            }
         case .chat(let id, let account):
             NavigationStack {
                 if let thread = threads.threads.first(where: { $0.id == id }) {
@@ -977,6 +995,12 @@ struct KutanaCloudPreview: View {
                             Task { await openPrivateContact(nativeAction) }
                         } label: {
                             Label("Postuler avec un CV", systemImage: "doc.badge.plus")
+                        }
+                        .accessibilityIdentifier("kutana-open-application")
+                        if !publicationAuthorized && !applicationPDFUITest {
+                            Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("kutana-application-sign-in-hint")
                         }
                     case .listing(let listing):
                         listingSellerContact(listing)

@@ -6,7 +6,7 @@ import Foundation
 actor KutanaPrivateApplicationTransfer {
     enum Rejection: Error, Equatable {
         case notConfirmed, accountUnavailable, wrongAccount, recipientChanged
-        case invalidInvitation, invalidSavedRecord, invalidAccess, missingPDF
+        case invalidInvitation, invalidSavedRecord, invalidAccess, missingPDF, ownOffer
     }
 
     struct Review: Sendable {
@@ -63,8 +63,8 @@ actor KutanaPrivateApplicationTransfer {
     func review(jobID: UUID, pdf: KutanaApplicationPDF) async throws -> Review {
         let applicant = try await currentAccount()
         let recruiter = try await catalogue.verifiedContactRecipient(id: jobID, subject: .job)
-        try validateAccountAndRecipient(applicant: applicant, recruiter: recruiter)
         try await requireAccount(applicant)
+        try Self.validateAccountAndRecipient(applicant: applicant, recruiter: recruiter)
         return Review(jobID: jobID, applicant: applicant, recruiter: recruiter, pdf: pdf)
     }
 
@@ -210,9 +210,9 @@ actor KutanaPrivateApplicationTransfer {
         guard try await currentAccount() == expected else { throw Rejection.wrongAccount }
     }
 
-    private func validateAccountAndRecipient(applicant: CKRecord.ID, recruiter: CKRecord.ID) throws {
-        guard applicant != recruiter, !recruiter.recordName.isEmpty,
-              recruiter.recordName != CKCurrentUserDefaultName else {
+    static func validateAccountAndRecipient(applicant: CKRecord.ID, recruiter: CKRecord.ID) throws {
+        guard applicant != recruiter else { throw Rejection.ownOffer }
+        guard !recruiter.recordName.isEmpty, recruiter.recordName != CKCurrentUserDefaultName else {
             throw Rejection.invalidAccess
         }
     }
