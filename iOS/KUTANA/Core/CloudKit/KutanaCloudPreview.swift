@@ -17,6 +17,7 @@ struct KutanaCloudPreview: View {
     @State private var showListingComposer = false
     @State private var fixtureSignedIn = false
     @State private var welcomeAccountKey: String?
+    @State private var firstAlertAccountKey: String?
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -392,6 +393,7 @@ struct KutanaCloudPreview: View {
         guard case .success = result, appleSession.state == .signedIn,
               let key = appleSession.profileKey else { return }
         prepareWelcome(for: key)
+        firstAlertAccountKey = key
     }
 
     private func prepareWelcome(for key: String) {
@@ -409,6 +411,10 @@ struct KutanaCloudPreview: View {
                         UserDefaults.standard.set(true, forKey: "kutana.welcome.v1." + key)
                         welcomeAccountKey = nil
                     }
+                }
+                if appleSession.state == .signedIn, let key = firstAlertAccountKey,
+                   key == appleSession.profileKey, welcomeAccountKey != key {
+                    KutanaFirstLoginAlertChoice()
                 }
                 #if targetEnvironment(simulator)
                 if let key = welcomeFixtureKey {

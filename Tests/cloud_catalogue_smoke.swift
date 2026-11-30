@@ -566,6 +566,16 @@ import UniformTypeIdentifiers
         let after = KutanaFeaturedRotation.select(featuredSources, history: featured, now: now.addingTimeInterval(3 * 86_400))
         let priorFeaturedSellers = Set(featured.map(\.seller))
         precondition(after.allSatisfy { !priorFeaturedSellers.contains($0.seller) })
+        precondition(KutanaAlertPolicy.shouldOfferFirstLoginPermission(sessionJustAuthorized: true,
+                                                                       permissionUndecided: true, previouslyDismissed: false))
+        precondition(!KutanaAlertPolicy.shouldOfferFirstLoginPermission(sessionJustAuthorized: true,
+                                                                        permissionUndecided: true, previouslyDismissed: true))
+        precondition(!KutanaAlertPolicy.shouldOfferFirstLoginPermission(sessionJustAuthorized: true,
+                                                                        permissionUndecided: false, previouslyDismissed: false))
+        precondition(!KutanaAlertPolicy.shouldOfferFirstLoginPermission(sessionJustAuthorized: false,
+                                                                        permissionUndecided: true, previouslyDismissed: false))
+        precondition(KutanaAlertPolicy.Activity.applicationCVOpened.topic == .applications)
+        precondition(KutanaAlertPolicy.Activity.reactionReceived.topic == .interactions)
         let newAlert = KutanaAlertPolicy.Event(id: UUID(), topic: .messages)
         precondition(KutanaAlertPolicy.preview(for: newAlert, systemAllowsAlerts: false, selectedTopics: [.messages]) == nil)
         precondition(KutanaAlertPolicy.preview(for: newAlert, systemAllowsAlerts: true, selectedTopics: [.sales]) == nil)
