@@ -1,0 +1,388 @@
+name: KUTANA TestFlight — first launch 42
+
+on:
+  push:
+    branches: [release/kutana-welcome-42]
+    paths: ['.github/workflows/native-first-launch-testflight-42.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: kutana-first-launch-42
+  cancel-in-progress: false
+
+jobs:
+  welcome-qa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Validate Swift source parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -frontend -parse iOS/KUTANA/App/KUTANAApp.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift
+      - name: Apple-native catalogue mapping tests
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macosx13.0" \
+            iOS/KUTANA/Core/Domain/Models.swift \
+            iOS/KUTANA/Core/Domain/Drafts.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudCatalogue.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudIdentity.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateCloud.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPublicRecordFactory.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudPublication.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateInvitation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaListingPhotos.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudListingMedia.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaSellerLifecycle.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateSellerArchive.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateMessage.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaLocalAvatar.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaModerationReport.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRead.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationWrite.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaContactPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaApplicationPDF.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRoute.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaOutgoingConversationInvitation.swift \
+            Tests/KutanaPrivateConversationRouteSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateApplicationTransfer.swift \
+            Tests/KutanaPrivateApplicationAccessSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaRecognition.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaFeaturedRotation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaAlertPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaWritingPolicy.swift \
+            iOS/KUTANA/Core/Storage/SecureTokenStore.swift \
+            Tests/cloud_catalogue_smoke.swift -o /tmp/kutana-cloud-catalogue
+          /tmp/kutana-cloud-catalogue
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Exercise first guest launch, skip, continue and relaunch on iPhone Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
+          xcrun simctl boot "$device" || xcrun simctl list devices booted | grep -F "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
+          result="$RUNNER_TEMP/kutana-welcome.xcresult"
+          args=(-project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA
+                -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO
+                -derivedDataPath "$RUNNER_TEMP/kutana-welcome-build" CODE_SIGNING_ALLOWED=NO)
+          xcodebuild "${args[@]}" build-for-testing
+          xcodebuild "${args[@]}" -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests \
+            -resultBundlePath "$result" test-without-building
+      - name: Archive profile test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kutana-welcome-qa
+          path: ${{ runner.temp }}/kutana-welcome.xcresult
+          if-no-files-found: ignore
+
+  beta-candidate:
+    needs: welcome-qa
+    if: github.ref_name == 'release/kutana-welcome-42'
+    runs-on: macos-26
+    timeout-minutes: 65
+    env:
+      APPLE_TEAM_ID: UK4UQCQ57G
+      ASC_API_KEY_ID: 4JXDLBF8XK
+      ASC_API_ISSUER_ID: 2f5dc33c-0169-47e2-ac2c-241105d0ff28
+      ASC_API_PRIVATE_KEY_P8: ${{ secrets.KUTANA_ASC_API_PRIVATE_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Verify the exact welcome source and isolated release change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '7d0466ad63dc7b7c05567df999feefa9c7f5d1c0'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/native-first-launch-testflight-42.yml'
+
+      - name: Check Apple API access without revealing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in ASC_API_PRIVATE_KEY_P8; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing KUTANA_${name}. Add it in Settings > Secrets and variables > Actions."
+              exit 1
+            fi
+          done
+          XCODE_VERSION_OUTPUT="$(xcodebuild -version)"
+          printf '%s\n' "$XCODE_VERSION_OUTPUT"
+          if ! grep -Eq '^Xcode 2[6-9]([.]|$)' <<< "$XCODE_VERSION_OUTPUT"; then
+            echo "::error::Xcode 26 or later is required."
+            exit 1
+          fi
+          echo "Apple API key ID and issuer ID are configured; the private .p8 credential is present. No .p12 or manual provisioning profile is needed for this workflow."
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Prepare temporary App Store Connect key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/AuthKey_${ASC_API_KEY_ID}.p8"
+          printf '%s' "$ASC_API_PRIVATE_KEY_P8" > "$key_path"
+          chmod 600 "$key_path"
+          if ! grep -q 'BEGIN PRIVATE KEY' "$key_path"; then
+            echo "::error::The GitHub Actions secret must contain the raw contents of your Apple .p8 key file."
+            exit 1
+          fi
+          echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Generate native Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -list -project KUTANA.xcodeproj
+
+      - name: Archive with ad hoc signing to preserve entitlements
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project KUTANA.xcodeproj \
+            -scheme KUTANA-Native-Candidate \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/KUTANA.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY='-' \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION='1.0.1' \
+            CURRENT_PROJECT_VERSION=42
+
+
+      - name: Export signed app and verify production CloudKit rights
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+          options = {
+              "method": "app-store-connect",
+              "destination": "export",
+              "signingStyle": "automatic",
+              "teamID": os.environ["APPLE_TEAM_ID"],
+              "manageAppVersionAndBuildNumber": False,
+              "testFlightInternalTestingOnly": False,
+          }
+          with (Path(os.environ["RUNNER_TEMP"]) / "KUTANA-ExportOptions.plist").open("wb") as output:
+              plistlib.dump(options, output)
+          PY
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/KUTANA.xcarchive" \
+            -exportPath "$RUNNER_TEMP/KUTANA-export" \
+            -exportOptionsPlist "$RUNNER_TEMP/KUTANA-ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"
+          ipa="$RUNNER_TEMP/KUTANA-export/KUTANANative.ipa"
+          test -s "$ipa"
+          mkdir -p "$RUNNER_TEMP/KUTANA-signed"
+          unzip -q "$ipa" 'Payload/KUTANANative.app/*' -d "$RUNNER_TEMP/KUTANA-signed"
+          app="$RUNNER_TEMP/KUTANA-signed/Payload/KUTANANative.app"
+          codesign --verify --strict "$app"
+          codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/KUTANA-signed-entitlements.plist" 2>/dev/null
+          security cms -D -i "$app/embedded.mobileprovision" > "$RUNNER_TEMP/KUTANA-profile.plist"
+          python3 - <<'PY'
+          import os, plistlib
+          from pathlib import Path
+          temp = Path(os.environ['RUNNER_TEMP'])
+          with (temp / 'KUTANA-signed-entitlements.plist').open('rb') as file:
+              signed = plistlib.load(file)
+          with (temp / 'KUTANA-profile.plist').open('rb') as file:
+              profile = plistlib.load(file)
+          from datetime import datetime
+          app = temp / 'KUTANA-signed/Payload/KUTANANative.app'
+          with (app / 'Info.plist').open('rb') as file:
+              info = plistlib.load(file)
+          assert info['CFBundleIdentifier'] == 'fr.yaroconsulting.kutana'
+          assert info['CFBundleShortVersionString'] == '1.0.1'
+          assert info['CFBundleVersion'] == '42'
+          assert info['UILaunchScreen']['UIColorName'] == 'KutanaLaunchBackground'
+          movie = app / 'KutanaOpeningMarket.mp4'
+          assert movie.is_file() and 30000 < movie.stat().st_size < 500000
+          assert (app / 'Assets.car').is_file()
+          ios_icon = info['CFBundleIcons']['CFBundlePrimaryIcon']
+          assert ios_icon['CFBundleIconName'] == 'AppIcon'
+          assert any(p.stat().st_size > 100 for p in app.glob('AppIcon*.png'))
+          assert not list(app.rglob('*.jsbundle'))
+          assert info.get('CKSharingSupported') is True
+          portrait = 'UIInterfaceOrientationPortrait'
+          orientations = {portrait, 'UIInterfaceOrientationPortraitUpsideDown',
+                          'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'}
+          assert set(info['UISupportedInterfaceOrientations']) == orientations
+          assert set(info['UISupportedInterfaceOrientations~ipad']) == orientations
+          assert info['UISupportedInterfaceOrientations~iphone'] == [portrait]
+          assert not any('supabase' in key.lower() for key in info)
+          code = (app / info['CFBundleExecutable']).read_bytes()
+          assert b'supabase.co' not in code and b'KUTANA_SUPABASE_URL' not in code
+          expected = os.environ['APPLE_TEAM_ID'] + '.fr.yaroconsulting.kutana'
+          if profile['ExpirationDate'].replace(tzinfo=None) <= datetime.utcnow():
+              raise SystemExit('Distribution profile has expired.')
+          if profile['Entitlements'].get('get-task-allow', False) or signed.get('get-task-allow', False):
+              raise SystemExit('Development signing cannot be used for TestFlight.')
+          profile_rights = profile['Entitlements']
+          for key in ('com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-services'):
+              print(f'Apple profile {key}: {profile_rights.get(key, "absent")}')
+          for label, rights in [('Signed app', signed), ('Provisioning profile', profile_rights)]:
+              if rights.get('application-identifier') != expected:
+                  raise SystemExit(f'{label}: unexpected application identifier; upload stopped.')
+              if rights.get('com.apple.developer.applesignin') != ['Default']:
+                  raise SystemExit(f'{label}: missing Sign in with Apple entitlement; upload stopped.')
+              if rights.get('com.apple.developer.icloud-container-identifiers') != ['iCloud.fr.yaroconsulting.kutana']:
+                  raise SystemExit(f'{label}: missing exact KUTANA CloudKit container.')
+              services = rights.get('com.apple.developer.icloud-services')
+              # Apple TN3125: wildcard authorizations belong only in the
+              # profile allowlist, never in the app's claimed entitlements.
+              requires_concrete = label == 'Signed app'
+              allows_cloudkit = (isinstance(services, list) and 'CloudKit' in services)
+              if not requires_concrete:
+                  allows_cloudkit = allows_cloudkit or services == '*'
+              if not allows_cloudkit or (requires_concrete and services != ['CloudKit']):
+                  raise SystemExit(f'{label}: CloudKit service unavailable or unexpected.')
+              environments = rights.get('com.apple.developer.icloud-container-environment')
+              valid = environments == 'Production' or (label == 'Provisioning profile' and isinstance(environments, list) and 'Production' in environments)
+              if not valid:
+                  raise SystemExit(f'{label}: production CloudKit is not authorized.')
+              print(f'{label}: original app identifier, Apple sign-in and Production CloudKit verified.')
+          PY
+
+      - name: Verify current Apple build and the existing internal group
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/asc-python"
+          "$RUNNER_TEMP/asc-python/bin/pip" install --quiet --disable-pip-version-check 'PyJWT[crypto]'
+          cat > "$RUNNER_TEMP/kutana-asc.py" <<'PY'
+          import json, os, sys, time, urllib.parse, urllib.request
+          import jwt
+          app = "6837966878"
+          group = "013ba6e8-36f5-4f4e-8feb-f61803cd09aa"
+
+          def api(route, params=None, data=None):
+              token = jwt.encode(
+                  {"iss": os.environ["ASC_API_ISSUER_ID"], "iat": int(time.time()) - 5,
+                   "exp": int(time.time()) + 300, "aud": "appstoreconnect-v1"},
+                  os.environ["ASC_API_PRIVATE_KEY_P8"], algorithm="ES256",
+                  headers={"kid": os.environ["ASC_API_KEY_ID"], "typ": "JWT"})
+              url = "https://api.appstoreconnect.apple.com/v1/" + route
+              if params:
+                  url += "?" + urllib.parse.urlencode(params)
+              req = urllib.request.Request(
+                  url, data=None if data is None else json.dumps(data).encode(),
+                  headers={"Authorization": "Bearer " + token, "Accept": "application/json",
+                           "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=35) as response:
+                  body = response.read()
+                  return json.loads(body).get("data") if body else None
+
+          g = api(f"betaGroups/{group}", {"include":"app"})
+          rel = g.get("relationships", {}).get("app", {}).get("data") or {}
+          if (g.get("id") != group or g["attributes"].get("name", "").casefold() != "testeur"
+              or not g["attributes"].get("isInternalGroup") or rel.get("id") != app):
+              raise SystemExit("The existing internal group testeur could not be verified.")
+
+          if sys.argv[1] == "preflight":
+              latest = api("builds", {"filter[app]":app, "sort":"-uploadedDate", "limit":1})
+              duplicate = api("builds", {"filter[app]":app, "filter[version]":"42", "limit":1})
+              if duplicate or not latest or latest[0]["attributes"].get("version") != "41":
+                  raise SystemExit("App Store Connect already lists build 42 or the latest build is not 41. No upload attempted.")
+              print("App Store Connect confirmed latest build 41, no build 42, and the existing internal group testeur.")
+              sys.exit(0)
+
+          deadline = time.monotonic() + 720
+          assigned = False
+          while time.monotonic() < deadline:
+              builds = api("builds", {"filter[app]":app, "filter[version]":"42", "limit":2})
+              if len(builds) > 1:
+                  raise SystemExit("More than one matching Apple build; no group change allowed.")
+              if builds:
+                  b = builds[0]
+                  state = b["attributes"].get("processingState")
+                  if state in ("FAILED", "INVALID"):
+                      raise SystemExit(f"Apple processing state: {state}.")
+                  if state == "VALID":
+                      details = api("buildBetaDetails", {"filter[build]": b["id"], "limit": 1})
+                      beta = details[0]["attributes"].get("internalBuildState") if details else None
+                      in_group = any(x["id"] == b["id"] for x in api(f"betaGroups/{group}/builds", {"limit":200}))
+                      if beta == "IN_BETA_TESTING" and in_group:
+                          print(f"Apple confirmed build 42 ({b['id']}) IN_BETA_TESTING in existing internal group testeur.")
+                          sys.exit(0)
+                      if not assigned and not in_group and beta in ("READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+                          api(f"betaGroups/{group}/relationships/builds",
+                              data={"data":[{"type":"builds","id":b["id"]}]})
+                          assigned = True
+                      elif beta in ("MISSING_EXPORT_COMPLIANCE", "IN_EXPORT_COMPLIANCE_REVIEW", "EXPIRED"):
+                          raise SystemExit(f"Apple build 42 requires attention: {beta}.")
+              time.sleep(25)
+          raise SystemExit("The upload was sent, but Apple processing is not yet confirmed. Do not re-upload.")
+          PY
+          "$RUNNER_TEMP/asc-python/bin/python" -u "$RUNNER_TEMP/kutana-asc.py" preflight
+
+      - name: Upload the verified TestFlight candidate without distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -help > "$RUNNER_TEMP/xcodebuild-help.txt" 2>&1 || true
+          grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/xcodebuild-help.txt"
+          python3 - <<'PY'
+          import os, plistlib
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          with (root / "KUTANA-ExportOptions.plist").open('rb') as file:
+              config = plistlib.load(file)
+          assert config.get('testFlightInternalTestingOnly') is False
+          assert config['method'] == 'app-store-connect'
+          config['destination'] = 'upload'
+          with (root / "KUTANA-CandidateUploadOptions.plist").open('wb') as output:
+              plistlib.dump(config, output)
+          PY
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/KUTANA.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/KUTANA-CandidateUploadOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"
+          echo 'KUTANA build 1.0.1 (42): uploaded, internal testeur group only, no external group or review.' >> "$GITHUB_STEP_SUMMARY"
+
+
+      - name: Confirm build 42 is available in internal testeur only
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/asc-python/bin/python" -u "$RUNNER_TEMP/kutana-asc.py" verify
+
+      - name: Remove temporary Apple authentication materials
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${ASC_KEY_PATH:-}" ]]; then rm -f "$ASC_KEY_PATH"; fi
