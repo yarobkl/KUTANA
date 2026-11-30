@@ -11,6 +11,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from metrics import MetricsMixin
 
 MODE = "development-fixture"
 CONTAINER = "iCloud.fr.yaroconsulting.kutana"
@@ -172,8 +173,8 @@ class FixtureAPNs:
         return 200  # Fake handoff, never proof of delivery or reading.
 
 
-class Broker:
-    def __init__(self, *, mode=None, apple=None, cloud=None, apns=None, clock=time.time):
+class Broker(MetricsMixin):
+    def __init__(self, *, mode=None, apple=None, cloud=None, apns=None, clock=time.time, simulator_harness=False, metrics_source=None):
         self.enabled = mode == MODE and all((type(apple) is FixtureApple, type(cloud) is FixtureCloudKit,
                                               type(apns) is FixtureAPNs))
         self.apple, self.cloud, self.apns, self.clock = apple, cloud, apns, clock
@@ -182,6 +183,10 @@ class Broker:
         self._apple_to_cloud, self._cloud_to_apple = {}, {}
         self._threads, self._context = {}, {}
         self._devices, self._outbox = {}, []
+        self._ui_harness = simulator_harness is True
+        self._ui_devices = {}
+        if self.enabled:
+            self.configure_metrics(metrics_source)
 
     def _active(self):
         require(self.enabled, 503, "fixture_disabled")
@@ -191,6 +196,11 @@ class Broker:
         self._challenges = {key: expiry for key, expiry in self._challenges.items() if expiry > now}
         self._sessions = {key: row for key, row in self._sessions.items() if row[1] > now}
         self._devices = {device: row for device, row in self._devices.items() if row[1] in self._sessions}
+        for key in list(self._ui_devices):
+            if key not in self._sessions:
+                device = self._ui_devices.pop(key)
+                self.apns.devices.discard(device)
+                self.apns.deliveries[:] = [(token, alert) for token, alert in self.apns.deliveries if token != device]
 
     def _session(self, bearer, now):
         key = token_digest(bearer)
@@ -213,32 +223,38 @@ class Broker:
         self._threads[thread_id] = thread
         return thread
 
-    def _view(self, thread):
+    def _view(self, thread, account):
         return {"id": thread["id"], "card": thread["card"].copy(),
-                "timeline": [entry.copy() for entry in thread["timeline"]]}
+                "timeline": [entry.copy() for entry in thread["timeline"]],
+                "own_side": "first" if account == thread["members"][0] else "second"}
 
     def _append(self, thread, account, event):
         require(len(thread["timeline"]) < 256, 429, "fixture_limit")
         thread["timeline"].append(event)
         peer = next(x for x in thread["members"] if x != account)
         # The outbox payload is generic, no ciphertext, CV, phone, owner, or link.
-        self._outbox.append((peer, {"aps": {"alert": {"title": "KUTANA", "body": "Nouvelle activité privée"}},
-                                   "thread": thread["id"]}))
+        payload = {"aps": {"alert": {"title": "KUTANA", "body": "Nouvelle activité privée"}},
+                   "thread": thread["id"]}
+        # Opt-in must precede the event. Opt-out also cancels already queued handoffs.
+        for device, row in self._devices.items():
+            if row[0] == peer:
+                self._outbox.append((device, row, payload))
 
     def flush_fixture_outbox(self):
         with self._lock:
             now = self._active()
             self._prune(now)
             queued, self._outbox = self._outbox, []
-            for recipient, payload in queued:
-                for device, row in list(self._devices.items()):
-                    if row[0] == recipient and self.apns.submit(device, payload) == 410:
-                        del self._devices[device]
+            for device, enrolled, payload in queued:
+                if self._devices.get(device) == enrolled and self.apns.submit(device, payload) == 410:
+                    del self._devices[device]
 
     def dispatch(self, method, path, body, bearer=None):
         with self._lock:
             now = self._active()
             self._prune(now)
+            if path.startswith("/v1/metrics/"):
+                return self.dispatch_metrics(method, path, body, bearer)
             if method == "POST" and path == "/v1/link/challenge":
                 fields(body)
                 require(len(self._challenges) < 128, 429, "fixture_limit")
@@ -260,7 +276,33 @@ class Broker:
                 self._sessions[token_digest(token)] = (cloud_account, now + 180)
                 return 200, {"session": token, "expires_in": 180}
 
+            if self._ui_harness and method == "POST" and path == "/fixture/simulator/login":
+                fields(body, "role")
+                role = body["role"]
+                require(type(role) is str and role in ("buyer", "seller", "outsider"))
+                fake = {"buyer": "cloud-buyer", "seller": "cloud-seller", "outsider": "cloud-other"}[role]
+                _, pending = self.dispatch("POST", "/v1/link/challenge", {})
+                challenge = pending["challenge"]
+                _, result = self.dispatch("POST", "/v1/link/complete", {
+                    "challenge": challenge,
+                    "apple_token": self.apple.mint(sub="fixture:" + role, nonce=challenge, now=now),
+                    "cloud_token": self.cloud.mint_web_token(account=fake, now=now),
+                })
+                device = self.apns.mint_device()
+                self._ui_devices[token_digest(result["session"])] = device
+                return 200, result | {"fixture_device": device}
+
             account, owner_session = self._session(bearer, now)
+            if self._ui_harness and method == "GET" and path == "/fixture/simulator/notification":
+                device = self._ui_devices.get(owner_session)
+                require(device is not None, 403, "invalid_fixture_device")
+                self.flush_fixture_outbox()
+                for index, (recipient, alert) in enumerate(self.apns.deliveries):
+                    if recipient == device:
+                        self.apns.deliveries.pop(index)
+                        return 200, {"thread": alert["thread"]}
+                return 200, {"thread": None}
+
             if method == "POST" and path == "/v1/session/revoke":
                 fields(body)
                 del self._sessions[owner_session]
@@ -276,9 +318,12 @@ class Broker:
                     self._devices[device] = (account, owner_session)
                 else:
                     self._devices.pop(device, None)
+                    self._outbox[:] = [(d, row, p) for d, row, p in self._outbox if d != device]
+                    if self._ui_harness:
+                        self.apns.deliveries[:] = [(d, p) for d, p in self.apns.deliveries if d != device]
                 return 200, {"allowed": body["allowed"]}
             if method == "GET" and path == "/v1/inbox":
-                return 200, {"threads": [self._view(t) for t in self._threads.values() if account in t["members"]]}
+                return 200, {"threads": [self._view(t, account) for t in self._threads.values() if account in t["members"]]}
             if method == "POST" and path == "/v1/threads":
                 fields(body, "kind", "context")
                 context = uuid_string(body["context"])
@@ -293,11 +338,11 @@ class Broker:
                     thread = self._application_thread(context, application)
                 else:
                     raise Rejection(400, "invalid_context_kind")
-                return 200, self._view(thread)
+                return 200, self._view(thread, account)
 
             parts = path.split("/")
             if len(parts) == 4 and parts[:3] == ["", "v1", "threads"] and method == "GET":
-                return 200, self._view(self._thread(parts[3], account))
+                return 200, self._view(self._thread(parts[3], account), account)
             if len(parts) == 5 and parts[:3] == ["", "v1", "threads"] and parts[-1] == "messages" and method == "POST":
                 fields(body, "operation", "opaque_packet", "confirmed")
                 thread = self._thread(parts[3], account)
@@ -371,6 +416,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def _handle(self, method):
         self.connection.settimeout(3)
         try:
+            require(self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"], 403, "invalid_host")
             require("?" not in self.path and "#" not in self.path and len(self.path) <= 200)
             require(self.headers.get("Transfer-Encoding") is None)
             credentials = self.headers.get_all("Authorization", [])

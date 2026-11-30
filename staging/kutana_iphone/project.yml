@@ -1,0 +1,36 @@
+name: KutanaDirectFixture
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  KutanaDirectFixture:
+    type: application
+    platform: iOS
+    sources: [App]
+    info:
+      path: FixtureInfo.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.fixture.uitest
+        INFOPLIST_KEY_CFBundleDisplayName: KUTANA Recette
+  KutanaDirectFixtureUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests, App/FixtureClient.swift, App/FixtureConfiguration.swift]
+    dependencies:
+      - target: KutanaDirectFixture
+schemes:
+  KutanaDirectFixture:
+    build:
+      targets:
+        KutanaDirectFixture: all
+    test:
+      config: Debug
+      targets: [KutanaDirectFixtureUITests]

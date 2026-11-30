@@ -1,0 +1,38 @@
+name: KUTANA iPhone private-chat recipe
+on:
+  push:
+    branches: [fix/kutana-native-recipe-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loopback-iphone:
+    runs-on: macos-26
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - name: Broker and metrics contract tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s staging/kutana_broker -v
+      - name: iPhone simulator with two synthetic identities against local HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=staging/kutana_iphone/App/FixtureConfiguration.swift
+          python3 -B staging/kutana_broker/ui_harness.py --swift-config "$config" &
+          broker=$!
+          trap 'kill "$broker" 2>/dev/null || true' EXIT
+          for i in {1..20}; do [[ -s "$config" ]] && break; sleep 1; done
+          test -s "$config"
+          cd staging/kutana_iphone
+          xcodegen generate
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data,reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
+          xcodebuild -project KutanaDirectFixture.xcodeproj -scheme KutanaDirectFixture -configuration Debug             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO             CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/kutana-private-recipe.xcresult" test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kutana-private-recipe
+          path: ${{ runner.temp }}/kutana-private-recipe.xcresult
+          if-no-files-found: ignore
