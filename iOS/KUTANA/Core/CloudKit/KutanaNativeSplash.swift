@@ -267,6 +267,19 @@ private struct KutanaOpeningFilm: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
         guard let url = Bundle.main.url(forResource: "KutanaOpeningMarket", withExtension: "mp4") else { return view }
+        // A muted player doesn't change the default audio session's mixing
+        // policy. Ambient allows music and podcasts from other apps to continue
+        // at their original volume. Never explicitly activate, deactivate, or
+        // restore a nonmixing category for a decorative opening.
+        do {
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .ambient {
+                try session.setCategory(.ambient, mode: .default, options: [])
+            }
+        } catch {
+            // The poster and SwiftUI opening still animate without the film.
+            return view
+        }
         let player = AVPlayer(url: url)
         player.isMuted = true
         player.actionAtItemEnd = .pause

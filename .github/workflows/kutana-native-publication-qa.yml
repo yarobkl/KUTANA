@@ -65,7 +65,7 @@ jobs:
             -scheme KUTANA-Native-Candidate -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO build
-      - name: Exercise both native publication paths on iPhone Simulator
+      - name: Exercise the opening and both publication paths on iPhone Simulator
         shell: bash
         run: |
           set -euo pipefail
@@ -73,6 +73,7 @@ jobs:
           xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests/testStartClosesWelcomeAndItDoesNotReturnOnRelaunch \
             -resultBundlePath "$RUNNER_TEMP/kutana-publication.xcresult" CODE_SIGNING_ALLOWED=NO test
       - name: Archive profile test results
         if: always()
