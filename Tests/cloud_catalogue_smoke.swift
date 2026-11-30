@@ -24,8 +24,8 @@ import UniformTypeIdentifiers
         let followUpShortcut = KutanaConversationShortcut.applicationFollowUp
         let initialDraft = followUpShortcut.apply(to: "")
         precondition(initialDraft == "Bonjour, je me permets de revenir vers vous au sujet de ma candidature. Avez-vous eu l’occasion de l’examiner ? Merci pour votre retour. Bonne journée !")
-        let edited = initialDraft + " À bientôt."
-        precondition(followUpShortcut.apply(to: edited) == edited)
+        let editedShortcutDraft = initialDraft + " À bientôt."
+        precondition(followUpShortcut.apply(to: editedShortcutDraft) == editedShortcutDraft)
         try await KutanaPrivateConversationRouteSmoke.verify()
         try KutanaPrivateApplicationAccessSmoke.verify()
         var writes = 0
