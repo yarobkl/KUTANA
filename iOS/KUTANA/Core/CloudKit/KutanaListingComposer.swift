@@ -135,7 +135,7 @@ struct KutanaListingComposer: View {
             .sheet(item: $review) { snapshot in
                 KutanaListingReviewSheet(snapshot: snapshot, submission: submission)
             }
-            .kutanaPublicationFeedback(confirmed: posted, title: "Annonce publiée")
+            .kutanaPublicationFeedback(confirmed: posted, kind: .listing, reference: reference, scope: scope, title: "Annonce publiée")
             .task { await loadVisualQAFixturesIfRequested() }
             .task(id: auth?.scope()) {
                 guard !posting, !posted, !uncertain, let current = auth?.scope(),

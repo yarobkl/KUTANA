@@ -89,7 +89,7 @@ struct KutanaJobPublisherSheet: View {
                 }
             }
             .interactiveDismissDisabled(status.busy)
-            .kutanaPublicationFeedback(confirmed: status == .published, title: "Offre publiée")
+            .kutanaPublicationFeedback(confirmed: status == .published, kind: .job, reference: reference, scope: scope, title: "Offre publiée")
             .task(id: auth.scope()) {
                 guard status == .editing, let current = auth.scope(),
                       let pending = KutanaCloudPublication.pending(kind: .job, scope: current) else { return }

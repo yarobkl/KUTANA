@@ -67,6 +67,22 @@ actor KutanaCloudPublication {
         let id: UUID
         let content: String
         let owner: String
+        var feedbackPresented: Bool? = nil
+
+        func matchesIntent(_ other: Self) -> Bool {
+            id == other.id && content == other.content && owner == other.owner
+        }
+    }
+
+    /// Consumed only once, on the main actor after the UI receives a confirmed
+    /// receipt. Keeps the vibration one-shot even if the sheet or app reopens
+    /// before the person dismisses the receipt.
+    @MainActor static func claimSuccessFeedback(_ id: UUID, kind: Kind, scope: String) -> Bool {
+        guard var receipt = pending(kind: kind, scope: scope), receipt.id == id,
+              receipt.feedbackPresented != true else { return false }
+        receipt.feedbackPresented = true
+        store(receipt, kind: kind, scope: scope)
+        return true
     }
 
     nonisolated static func pending(kind: Kind, scope: String) -> Pending? {
@@ -154,7 +170,7 @@ actor KutanaCloudPublication {
         let pending = scope.flatMap { Self.pending(kind: kind, scope: $0) }
         let marker = Pending(id: review.id, content: try Self.fingerprint(review.draft),
                              owner: displayID.uuidString)
-        if let pending, pending != marker { throw Rejection.pendingDraftMismatch }
+        if let pending, !pending.matchesIntent(marker) { throw Rejection.pendingDraftMismatch }
         let retrying = pending != nil
         let record: CKRecord
         var directory: URL?
@@ -177,7 +193,7 @@ actor KutanaCloudPublication {
             }
         }
 
-        if let scope { Self.store(marker, kind: kind, scope: scope) }
+        if let scope { Self.store(pending ?? marker, kind: kind, scope: scope) }
         do {
             let saved = try await createRecord(record)
             if matches(saved, id: record.recordID, kind: kind, creator: creator) { return review.id }

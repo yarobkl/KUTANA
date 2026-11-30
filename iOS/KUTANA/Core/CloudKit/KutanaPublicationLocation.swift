@@ -203,9 +203,14 @@ struct KutanaPublicationIndicator: View {
 extension View {
     /// Attach to the stable form, not the conditional indicator, so revisiting
     /// the row or scrolling it back onscreen cannot produce another pulse.
-    func kutanaPublicationFeedback(confirmed: Bool, title: String) -> some View {
+    @MainActor func kutanaPublicationFeedback(
+        confirmed: Bool, kind: KutanaCloudPublication.Kind, reference: UUID?, scope: String?, title: String
+    ) -> some View {
         self.sensoryFeedback(.impact(weight: .light, intensity: 0.65), trigger: confirmed) { wasConfirmed, isConfirmed in
-            KutanaCloudPublication.shouldSignalSuccess(from: wasConfirmed, to: isConfirmed)
+            guard KutanaCloudPublication.shouldSignalSuccess(from: wasConfirmed, to: isConfirmed) else { return false }
+            guard let scope else { return true } // Local simulator fixture, never a production submission.
+            guard let reference else { return false }
+            return KutanaCloudPublication.claimSuccessFeedback(reference, kind: kind, scope: scope)
         }
         .onChange(of: confirmed) { wasConfirmed, isConfirmed in
             guard KutanaCloudPublication.shouldSignalSuccess(from: wasConfirmed, to: isConfirmed) else { return }

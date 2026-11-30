@@ -629,12 +629,18 @@ import UniformTypeIdentifiers
         await stub.setRecord(good)
         let verified = try await adapter().check(review.id, kind: .job, scope: scope)
         precondition(verified == .published)
+        let wrongReceipt = await KutanaCloudPublication.claimSuccessFeedback(UUID(), kind: .job, scope: scope)
+        let firstPulse = await KutanaCloudPublication.claimSuccessFeedback(review.id, kind: .job, scope: scope)
+        let reopenedPulse = await KutanaCloudPublication.claimSuccessFeedback(review.id, kind: .job, scope: scope)
+        precondition(!wrongReceipt && firstPulse && !reopenedPulse)
         let restored = try await adapter().publish(review, confirmed: true, scope: scope)
         precondition(restored == review.id)
         let writes = await stub.writtenIDs()
         precondition(writes == [exactID], "A verified receipt resolves without any second write")
         KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: scope)
         precondition(KutanaCloudPublication.pending(kind: .job, scope: scope) == nil)
+        let acknowledgedPulse = await KutanaCloudPublication.claimSuccessFeedback(review.id, kind: .job, scope: scope)
+        precondition(!acknowledgedPulse)
 
         let retryScope = UUID().uuidString
         await stub.setRecord(nil)
