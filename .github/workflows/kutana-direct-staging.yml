@@ -1,0 +1,28 @@
+name: KUTANA direct chat staging contracts
+on:
+  push:
+    branches: [fix/kutana-direct-chat-staging-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run offline two-account staging contracts
+        run: |
+          swiftc -D KUTANA_DIRECT_CHAT_STAGING -parse-as-library \
+            iOS/KUTANA/Core/CloudKit/KutanaDirectChatStaging.swift \
+            Tests/kutana_direct_chat_staging_smoke.swift -o "$RUNNER_TEMP/kutana-direct-staging"
+          "$RUNNER_TEMP/kutana-direct-staging"
+      - name: Type-check the opt-in PDF renderer on the native iPhone SDK
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          xcrun --sdk iphonesimulator swiftc -typecheck -D KUTANA_DIRECT_CHAT_STAGING \
+            -target "$(uname -m)-apple-ios18.0-simulator" -sdk "$sdk" \
+            iOS/KUTANA/Core/CloudKit/KutanaDirectStagingPDFView.swift
