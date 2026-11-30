@@ -1,11 +1,12 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
         if delayed { app.launchArguments += ["-kutanaPublicationDelayed"] }
+        if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
         app.launch()
         return app
     }
@@ -131,6 +132,23 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Aperçu"].exists)
         tap(app.buttons["Retour aux annonces"].firstMatch, in: app)
         XCTAssertTrue(app.navigationBars["Annonces"].waitForExistence(timeout: 8))
+    }
+
+    func testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication() {
+        let app = launch(market: true, photoIncident: true)
+        tap(element("kutana-create-listing", in: app), in: app)
+        XCTAssertTrue(app.navigationBars["Déposer une annonce"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Photo principale"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Photo 2"].exists)
+        tap(app.buttons["kutana-review-listing"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-pending", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
+        XCTAssertFalse(app.buttons["kutana-review-listing"].exists)
+        tap(app.buttons["kutana-check-publication"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-listing-published", in: app).waitForExistence(timeout: 8))
+        bringIntoView(app.staticTexts["Photo principale"], in: app)
+        XCTAssertTrue(app.staticTexts["Photo principale"].exists)
+        XCTAssertTrue(app.staticTexts["Photo 2"].exists)
     }
 
     func testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory() {

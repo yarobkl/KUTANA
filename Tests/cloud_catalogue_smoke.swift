@@ -296,7 +296,18 @@ import UniformTypeIdentifiers
         precondition(coverBytes == photo.thumbnail && galleryBytes == photo.jpeg)
         KutanaCloudListingMedia.remove(mediaDirectory)
         if let mediaDirectory { precondition(!FileManager.default.fileExists(atPath: mediaDirectory.path)) }
-        let reviewedMedia = KutanaCloudPublication.Review(.listing(sampleDraft, photos: [photo]))
+        context.setFillColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+        let secondFixture = NSMutableData()
+        guard let secondImage = context.makeImage(),
+              let secondWriter = CGImageDestinationCreateWithData(secondFixture as CFMutableData,
+                       UTType.jpeg.identifier as CFString, 1, nil) else { fatalError("Second photo") }
+        CGImageDestinationAddImage(secondWriter, secondImage, nil)
+        precondition(CGImageDestinationFinalize(secondWriter))
+        let secondPhoto = try KutanaListingPhotoDraft(data: secondFixture as Data)
+        let incidentListing = try ListingDraftInput(category: "Électroménager", title: "TEST",
+            description: "Ceci est un tst", city: "Brazzaville", price: "2500", publicLocation: place)
+        let reviewedMedia = KutanaCloudPublication.Review(.listing(incidentListing, photos: [photo, secondPhoto]))
         let publishingMedia = KutanaCloudPublication(
             accountStatus: { .available },
             creatorID: { appleOpaqueID },
@@ -304,7 +315,14 @@ import UniformTypeIdentifiers
                 let cover = try KutanaCloudListingMedia.read(record[KutanaCloudListingMedia.coverKey] as? CKAsset,
                                                              maximumBytes: 180_000)
                 let image = try KutanaCloudListingMedia.read(record["photo1"] as? CKAsset, maximumBytes: 1_500_000)
-                precondition(cover == photo.thumbnail && image == photo.jpeg)
+                let second = try KutanaCloudListingMedia.read(record["photo2"] as? CKAsset, maximumBytes: 1_500_000)
+                precondition(cover == photo.thumbnail && image == photo.jpeg && second == secondPhoto.jpeg)
+                precondition(image != second)
+                precondition(record["priceXAF"] as? Int64 == 2500)
+                precondition(record["title"] as? String == "TEST")
+                precondition(record["category"] as? String == "Électroménager")
+                precondition(record["photoCount"] as? Int == 2)
+                precondition(Set(record.allKeys()) == publicFields.union(["coverPhoto", "photo1", "photo2", "photoCount"]))
                 return .init(id: record.recordID, creator: appleOpaqueID, kind: record.recordType, state: "published")
             }
         )

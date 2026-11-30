@@ -16,6 +16,7 @@ struct KutanaCloudPreview: View {
     @State private var marketSearch = ""
     @State private var showListingComposer = false
     @State private var fixtureSignedIn = false
+    @State private var fixtureListingPendingID: UUID?
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -132,14 +133,7 @@ struct KutanaCloudPreview: View {
     }
 
     private var listingPublication: KutanaListingSubmission? {
-        if publishingTest {
-            return KutanaListingSubmission(isTest: true, send: { snapshot in
-                guard snapshot.input.p_city == "Brazzaville",
-                      snapshot.input.p_description.contains("Moungali") else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-            })
-        }
+        if publishingTest { return fixtureListingSubmission }
         #if KUTANA_NATIVE_CANDIDATE
         return KutanaListingSubmission(isTest: false, send: { draft in
             guard publicationAuthorized, let key = appleSession.profileKey else {
@@ -159,6 +153,27 @@ struct KutanaCloudPreview: View {
         }
         #endif
         return nil
+    }
+
+    private var fixtureListingSubmission: KutanaListingSubmission {
+        let photoIncident = ProcessInfo.processInfo.arguments.contains("-kutanaPublicationPhotoIncident")
+        return KutanaListingSubmission(isTest: true, send: { snapshot in
+            guard snapshot.input.p_city == "Brazzaville",
+                  snapshot.input.p_description.contains("Moungali") else {
+                throw KutanaCloudPublication.Rejection.localPreparationFailed
+            }
+            guard photoIncident else { return }
+            guard snapshot.input.p_title == "TEST", snapshot.input.p_price_xaf == 2500,
+                  snapshot.input.p_category == "Électroménager", snapshot.photos.count == 2,
+                  snapshot.photos[0].jpeg != snapshot.photos[1].jpeg,
+                  snapshot.input.p_description.hasPrefix("Ceci est un tst") else {
+                throw KutanaCloudPublication.Rejection.localPreparationFailed
+            }
+            fixtureListingPendingID = snapshot.id
+            throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
+        }, check: { id in
+            photoIncident && id == fixtureListingPendingID ? .published : .unresolved
+        })
     }
 
     private func makeListingSubmission(profileKey: String, isTest: Bool) -> KutanaListingSubmission {
@@ -238,7 +253,7 @@ struct KutanaCloudPreview: View {
         return KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
             try verifyJobFixture(review)
             if delayed { throw KutanaCloudPublication.Rejection.unexpectedSavedRecord }
-        }, check: { _ in delayed ? .published : .unresolved })
+        }, check: { _, _ in delayed ? .published : .unresolved })
     }
 
     private func verifyJobFixture(_ review: KutanaCloudPublication.Review) throws {

@@ -154,15 +154,30 @@ struct KutanaListingComposer: View {
     }
 
     @MainActor private func loadVisualQAFixturesIfRequested() async {
-        #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+        #if targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
-        guard args.contains("-kutanaVisualQA"), args.contains("-kutanaPhotoFixture"), photos.isEmpty else { return }
-        if args.contains("-kutanaPhotoReviewFixture") {
-            title = "Réfrigérateur 250 L d’occasion"
-            description = "Bon état. À récupérer à Moungali. Exemple de test."
-            price = "85000"
+        let photoIncident = args.contains("-kutanaPublicationUITest") && args.contains("-kutanaPublicationPhotoIncident")
+        guard args.contains("-kutanaVisualQA"), photos.isEmpty else { return }
+        if photoIncident {
+            title = "TEST"
+            description = "Ceci est un tst"
+            price = "2500"
             city = "Brazzaville"
             country = "CG"
+            district = "Moungali"
+        } else {
+            #if KUTANA_CLOUD_QA
+            guard args.contains("-kutanaPhotoFixture") else { return }
+            if args.contains("-kutanaPhotoReviewFixture") {
+                title = "Réfrigérateur 250 L d’occasion"
+                description = "Bon état. À récupérer à Moungali. Exemple de test."
+                price = "85000"
+                city = "Brazzaville"
+                country = "CG"
+            }
+            #else
+            return
+            #endif
         }
         let colors: [UIColor] = [.systemBlue, .systemOrange]
         let size = CGSize(width: 128, height: 96)
