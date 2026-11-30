@@ -14,6 +14,7 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         XCTAssertFalse(title.exists)
         login.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 8))
+        sleep(3) // Keep the first-login panel readable in the requested screen recording.
         let skip = app.buttons["kutana-welcome-skip"]
         if !skip.isHittable { app.swipeUp() }
         skip.tap()
@@ -27,5 +28,6 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         for _ in 0..<4 where !guide.isHittable { app.swipeUp() }
         guide.tap()
         XCTAssertTrue(app.navigationBars["Guide KUTANA"].waitForExistence(timeout: 8))
+        sleep(3) // Hold the replayed guide on screen for the recording.
     }
 }

@@ -68,10 +68,36 @@ jobs:
         run: |
           set -euo pipefail
           device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
-          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
-            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests \
-            -resultBundlePath "$RUNNER_TEMP/kutana-welcome.xcresult" CODE_SIGNING_ALLOWED=NO test
+          xcrun simctl boot "$device" || xcrun simctl list devices booted | grep -F "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
+          result="$RUNNER_TEMP/kutana-welcome.xcresult"
+          video="$RUNNER_TEMP/kutana-welcome-recording"
+          mkdir -p "$video"
+          args=(-project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA
+                -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO
+                -derivedDataPath "$RUNNER_TEMP/kutana-welcome-build" CODE_SIGNING_ALLOWED=NO)
+          xcodebuild "${args[@]}" build-for-testing
+          open -a Simulator --args -CurrentDeviceUDID "$device"
+          date -u '+%Y-%m-%dT%H:%M:%SZ' > "$video/recorded-at-utc.txt"
+          xcrun simctl io "$device" recordVideo --codec h264 "$video/welcome-guide.mp4" &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$recorder"
+          xcodebuild "${args[@]}" -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests \
+            -resultBundlePath "$result" test-without-building
+          sleep 2
+          kill -INT "$recorder"
+          wait "$recorder" || true
+          test -s "$video/welcome-guide.mp4"
+      - name: Preserve the actual iPhone simulator recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kutana-welcome-recording
+          path: ${{ runner.temp }}/kutana-welcome-recording
+          if-no-files-found: error
       - name: Archive profile test results
         if: always()
         uses: actions/upload-artifact@v4
