@@ -13,7 +13,7 @@ struct KutanaApplicationSenderSheet: View {
     let expectedProfileKey: String
     let useSyntheticPDF: Bool
     let isCurrentAppleSession: @MainActor (String) -> Bool
-    private let transfer = KutanaPrivateApplicationTransfer()
+    private let transfer: KutanaPrivateApplicationTransfer?
 
     init(jobID: UUID, jobTitle: String, recruiterLabel: String, expectedProfileKey: String,
          useSyntheticPDF: Bool = false, isCurrentAppleSession: @escaping @MainActor (String) -> Bool) {
@@ -21,7 +21,13 @@ struct KutanaApplicationSenderSheet: View {
         self.jobTitle = jobTitle
         self.recruiterLabel = recruiterLabel
         self.expectedProfileKey = expectedProfileKey
+        #if targetEnvironment(simulator)
         self.useSyntheticPDF = useSyntheticPDF
+        self.transfer = useSyntheticPDF ? nil : KutanaPrivateApplicationTransfer()
+        #else
+        self.useSyntheticPDF = false
+        self.transfer = KutanaPrivateApplicationTransfer()
+        #endif
         self.isCurrentAppleSession = isCurrentAppleSession
     }
 
@@ -242,6 +248,7 @@ struct KutanaApplicationSenderSheet: View {
                 return
             }
             #endif
+            guard let transfer else { return }
             let approved = try await transfer.review(jobID: jobID, pdf: pdf)
             try Task.checkCancellation()
             guard generation == token, hasCurrentAppleSession, approved.jobID == jobID else { return }
@@ -257,7 +264,7 @@ struct KutanaApplicationSenderSheet: View {
 
     @MainActor private func saveConfirmed() {
         guard hasCurrentAppleSession else { invalidateAccount(); return }
-        guard !busy, !confirmationUnavailable, let review, review.jobID == jobID else { return }
+        guard !busy, !confirmationUnavailable, let transfer, let review, review.jobID == jobID else { return }
         busy = true
         message = nil
         let token = generation
@@ -282,7 +289,7 @@ struct KutanaApplicationSenderSheet: View {
 
     @MainActor private func beginSharing(_ invitation: KutanaPrivateApplicationTransfer.PendingInvitation) {
         guard hasCurrentAppleSession else { invalidateAccount(); return }
-        guard !busy, invitation.jobID == jobID else { return }
+        guard !busy, let transfer, invitation.jobID == jobID else { return }
         busy = true
         message = nil
         let token = generation

@@ -48,19 +48,28 @@ final class KutanaNativePublicationUITests: XCTestCase {
         item.tap()
     }
 
-    private func openJobForm(in app: XCUIApplication) {
-        let button = app.buttons["kutana-open-job-publisher"].firstMatch
-        let form = app.navigationBars["Publier une offre"]
+    private func openSheet(triggerID: String, title: String, in app: XCUIApplication, scroll: Bool = false) {
+        let button = app.buttons[triggerID].firstMatch
+        let form = app.navigationBars[title]
+        if scroll { bringIntoView(button, in: app) }
         let hittable = NSPredicate { _, _ in button.exists && button.isHittable }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: nil)], timeout: 15),
-                       .completed, "The toolbar button must be tappable after the opening overlay")
+                       .completed, "The button must be tappable before opening \(title)")
         button.tap()
         if !form.waitForExistence(timeout: 5), button.isHittable {
             // Hosted iPhone can transition its toolbar geometry after XCTest
-            // calculated the first point. Do not retry if the form is already open.
+            // calculated the first point. Do not retry if the form is open.
             button.tap()
         }
         XCTAssertTrue(form.waitForExistence(timeout: 8))
+    }
+
+    private func openJobForm(in app: XCUIApplication) {
+        openSheet(triggerID: "kutana-open-job-publisher", title: "Publier une offre", in: app)
+    }
+
+    private func openListingForm(in app: XCUIApplication) {
+        openSheet(triggerID: "kutana-create-listing", title: "Déposer une annonce", in: app)
     }
 
     private func assertPublishPill(_ item: XCUIElement, in app: XCUIApplication) {
@@ -141,8 +150,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
 
     func testListingWritingKeepsDraftAndPublishesFromSameScreen() {
         let app = launch(market: true, guest: true)
-        tap(element("kutana-create-listing", in: app), in: app)
-        XCTAssertTrue(app.navigationBars["Déposer une annonce"].waitForExistence(timeout: 8))
+        openListingForm(in: app)
         selectLocation(in: app, changeCountry: false)
         enter("Radio", at: "kutana-listing-title", in: app)
         enter("500", at: "kutana-listing-price", in: app)
@@ -172,8 +180,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
 
     func testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication() {
         let app = launch(market: true, photoIncident: true)
-        tap(element("kutana-create-listing", in: app), in: app)
-        XCTAssertTrue(app.navigationBars["Déposer une annonce"].waitForExistence(timeout: 8))
+        openListingForm(in: app)
         XCTAssertTrue(app.staticTexts["Photo principale"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Photo 2"].exists)
         tap(app.buttons["kutana-review-listing"], in: app, scroll: true)
@@ -192,7 +199,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
 
     func testRejectedListingStopsTheRingAndKeepsDraftWithoutSuccess() {
         let app = launch(market: true, photoIncident: true, rejected: true)
-        tap(element("kutana-create-listing", in: app), in: app)
+        openListingForm(in: app)
         XCTAssertTrue(app.staticTexts["Photo principale"].waitForExistence(timeout: 8))
         let publish = app.buttons["kutana-review-listing"]
         tap(publish, in: app, scroll: true)
@@ -254,8 +261,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         let app = launch(market: false, applicationFixture: true)
         let offer = element("kutana-job-00000000-0000-4000-8000-000000000001", in: app)
         tap(offer, in: app, scroll: true)
-        tap(app.buttons["kutana-open-application"], in: app, scroll: true)
-        XCTAssertTrue(app.navigationBars["Postuler"].waitForExistence(timeout: 8))
+        openSheet(triggerID: "kutana-open-application", title: "Postuler", in: app, scroll: true)
         tap(app.buttons["kutana-application-import-cv"], in: app)
         let document = element("kutana-application-local-pdf", in: app)
         XCTAssertTrue(document.waitForExistence(timeout: 8))
