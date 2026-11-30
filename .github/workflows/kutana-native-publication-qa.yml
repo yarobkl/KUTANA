@@ -1,7 +1,7 @@
 name: KUTANA native publication QA
 on:
   push:
-    branches: [fix/kutana-job-posting-20261130, fix/kutana-publication-confirmation-20261130]
+    branches: [fix/kutana-job-posting-20261130, fix/kutana-publication-confirmation-20261130, fix/kutana-my-publications-20261130]
   workflow_dispatch:
 permissions:
   contents: read
@@ -70,11 +70,17 @@ jobs:
         run: |
           set -euo pipefail
           device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
+          if [[ "$GITHUB_REF_NAME" == "fix/kutana-my-publications-20261130" ]]; then
+            filters=(-only-testing:KUTANANativeProfileUITests/KutanaNativeOwnedPublicationsUITests)
+          else
+            filters=(
+              -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests
+              -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests/testStartClosesWelcomeAndItDoesNotReturnOnRelaunch
+            )
+          fi
           xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests \
-            -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests/testStartClosesWelcomeAndItDoesNotReturnOnRelaunch \
-            -resultBundlePath "$RUNNER_TEMP/kutana-publication.xcresult" CODE_SIGNING_ALLOWED=NO test
+            "${filters[@]}" -resultBundlePath "$RUNNER_TEMP/kutana-publication.xcresult" CODE_SIGNING_ALLOWED=NO test
       - name: Archive profile test results
         if: always()
         uses: actions/upload-artifact@v4

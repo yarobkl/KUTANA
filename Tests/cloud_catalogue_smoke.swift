@@ -102,6 +102,20 @@ import UniformTypeIdentifiers
         let offer = try KutanaCloudDecoding.job(job)
         precondition(offer.id == jobID && offer.author_id == owner)
         let serverCreator = CKRecord.ID(recordName: "server-creator-test")
+        precondition(KutanaCloudCatalogue.isMyPublication(job, expectedID: job.recordID, subject: .job,
+                                                         systemCreator: serverCreator, account: serverCreator))
+        precondition(!KutanaCloudCatalogue.isMyPublication(job, expectedID: job.recordID, subject: .job,
+                                                          systemCreator: nil, account: CKRecord.ID(recordName: owner.uuidString)))
+        precondition(!KutanaCloudCatalogue.isMyPublication(job, expectedID: job.recordID, subject: .listing,
+                                                          systemCreator: serverCreator, account: serverCreator))
+        let importedID = UUID()
+        let importedZone = CKRecordZone.ID(zoneName: "cv-" + importedID.uuidString.lowercased(), ownerName: "synthetic-applicant")
+        let foreignZone = CKRecordZone.ID(zoneName: "conversation-" + importedID.uuidString.lowercased(), ownerName: "synthetic-peer")
+        precondition(KutanaPrivateApplicationTransfer.importedCVRoot(in: importedZone)?.recordName == importedID.uuidString.lowercased())
+        precondition(KutanaPrivateApplicationTransfer.importedCVRoot(in: foreignZone) == nil)
+        precondition(KutanaPrivateApplicationTransfer.importedCVRoot(
+            in: .init(zoneName: "cv-" + importedID.uuidString.lowercased(), ownerName: CKCurrentUserDefaultName)
+        ) == nil)
         let routedRecipient = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .job,
                                                                     systemCreator: serverCreator, now: now)
         precondition(routedRecipient == serverCreator && job["ownerID"] as? String != routedRecipient.recordName)

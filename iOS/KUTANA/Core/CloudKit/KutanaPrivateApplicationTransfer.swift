@@ -197,6 +197,63 @@ actor KutanaPrivateApplicationTransfer {
         return ReceivedApplication(applicationID: requestID, jobID: jobID, pdf: pdf)
     }
 
+    /// A snapshot of imported applications only. We do not accept pending
+    /// invitations, read any asset field, or look in a public database for CVs.
+    /// A broken/inaccessible candidate share fails closed as unavailable.
+    func importedApplicationCount(jobID: UUID, expectedRecruiter: CKRecord.ID) async throws -> Int {
+        try await requireAccount(expectedRecruiter)
+        guard try await catalogue.verifiedContactRecipient(id: jobID, subject: .job) == expectedRecruiter else {
+            throw Rejection.invalidAccess
+        }
+
+        let database = container.sharedCloudDatabase
+        let zones = try await database.allRecordZones()
+        let rootIDs = zones.compactMap { Self.importedCVRoot(in: $0.zoneID) }
+        var unique = Set<UUID>()
+        for start in stride(from: 0, to: rootIDs.count, by: 40) {
+            try Task.checkCancellation()
+            try await requireAccount(expectedRecruiter)
+            let batch = Array(rootIDs[start..<min(start + 40, rootIDs.count)])
+            let metadata = try await database.records(for: batch, desiredKeys: [Field.jobID])
+            for id in batch {
+                guard let root = try metadata[id]?.get() else { throw Rejection.invalidAccess }
+                // A successfully fetched foreign/malformed record is not an imported
+                // application. A transport/permission failure, in contrast, leaves
+                // the snapshot incomplete and must not silently lower the count.
+                guard root.recordID == id, root.recordType == KutanaPrivateCloud.Kind.applicationCV.rawValue,
+                      let job = root[Field.jobID] as? String, job == jobID.uuidString.lowercased(),
+                      let candidate = root.creatorUserRecordID,
+                      candidate != expectedRecruiter, candidate.recordName == id.zoneID.ownerName,
+                      let shareID = root.share?.recordID, shareID.zoneID == id.zoneID,
+                      let applicationID = UUID(uuidString: id.recordName) else { continue }
+                guard let share = try await database.record(for: shareID) as? CKShare,
+                      share.recordID == shareID else { continue }
+                do {
+                    try Self.verifyShare(share, applicant: candidate, recruiter: expectedRecruiter, acceptedOnly: true)
+                } catch Rejection.invalidAccess {
+                    continue
+                }
+                unique.insert(applicationID)
+            }
+        }
+
+        try Task.checkCancellation()
+        try await requireAccount(expectedRecruiter)
+        guard try await catalogue.verifiedContactRecipient(id: jobID, subject: .job) == expectedRecruiter else {
+            throw Rejection.invalidAccess
+        }
+        try await requireAccount(expectedRecruiter)
+        return unique.count
+    }
+
+    static func importedCVRoot(in zone: CKRecordZone.ID) -> CKRecord.ID? {
+        let prefix = KutanaPrivateCloud.Kind.applicationCV.privateZonePrefix + "-"
+        guard zone.zoneName.hasPrefix(prefix), !zone.ownerName.isEmpty, zone.ownerName != CKCurrentUserDefaultName,
+              let id = UUID(uuidString: String(zone.zoneName.dropFirst(prefix.count))),
+              zone.zoneName == prefix + id.uuidString.lowercased() else { return nil }
+        return CKRecord.ID(recordName: id.uuidString.lowercased(), zoneID: zone)
+    }
+
     private func currentAccount() async throws -> CKRecord.ID {
         guard try await container.accountStatus() == .available else { throw Rejection.accountUnavailable }
         let identity = try await container.userRecordID()

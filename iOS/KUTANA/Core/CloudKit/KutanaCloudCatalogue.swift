@@ -54,6 +54,52 @@ actor KutanaCloudCatalogue {
         }, cursor: page.queryCursor)
     }
 
+    /// Pagination of the currently public catalogue, restricted using the
+    /// immutable server creator on each result. The currently deployed search
+    /// uses state/expiry; it does not depend on a new index on ___createdBy.
+    func myPublishedJobs(creator: CKRecord.ID, cursor: CKQueryOperation.Cursor? = nil) async throws -> Page<JobRecord> {
+        try await myPublished(creator: creator, subject: .job, keys: Self.jobKeys, cursor: cursor,
+                             matching: NSPredicate(format: "state == %@", "published"), decode: KutanaCloudDecoding.job)
+    }
+
+    func myPublishedListings(creator: CKRecord.ID, cursor: CKQueryOperation.Cursor? = nil,
+                             now: Date = .now) async throws -> Page<ListingRecord> {
+        try await myPublished(creator: creator, subject: .listing, keys: Self.listingKeys, cursor: cursor,
+                             matching: NSPredicate(format: "state == %@ AND expiresAt > %@", "published", now as NSDate)) {
+            try KutanaCloudDecoding.listing($0, now: now)
+        }
+    }
+
+    private func myPublished<Item: Sendable>(
+        creator: CKRecord.ID, subject: KutanaCatalogueRecipient.Subject, keys: [CKRecord.FieldKey],
+        cursor: CKQueryOperation.Cursor?, matching predicate: NSPredicate, decode: (CKRecord) throws -> Item
+    ) async throws -> Page<Item> {
+        let response: (matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)], queryCursor: CKQueryOperation.Cursor?)
+        if let cursor {
+            response = try await database.records(continuingMatchFrom: cursor, desiredKeys: keys, resultsLimit: 50)
+        } else {
+            let query = CKQuery(recordType: subject.rawValue, predicate: predicate)
+            query.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
+            response = try await database.records(matching: query, desiredKeys: keys, resultsLimit: 50)
+        }
+        let items: [Item] = try response.matchResults.compactMap { id, result in
+            let record = try result.get()
+            guard Self.isMyPublication(record, expectedID: id, subject: subject,
+                                       systemCreator: record.creatorUserRecordID, account: creator) else { return nil }
+            return try decode(record)
+        }
+        return Page(items: items, cursor: response.queryCursor)
+    }
+
+    static func isMyPublication(_ record: CKRecord, expectedID: CKRecord.ID,
+                                subject: KutanaCatalogueRecipient.Subject, systemCreator: CKRecord.ID?,
+                                account: CKRecord.ID) -> Bool {
+        record.recordID == expectedID && record.recordType == subject.rawValue
+            && record["state"] as? String == "published"
+            && !account.recordName.isEmpty && account.recordName != CKCurrentUserDefaultName
+            && systemCreator == account
+    }
+
     /// Resolve a recipient from CloudKit system metadata, never the writable
     /// public ownerID or an email typed in a client form.
     func verifiedContactRecipient(id: UUID, subject: KutanaCatalogueRecipient.Subject, now: Date = .now) async throws -> CKRecord.ID {

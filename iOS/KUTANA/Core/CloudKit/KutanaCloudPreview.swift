@@ -480,6 +480,14 @@ struct KutanaCloudPreview: View {
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
                 #if KUTANA_NATIVE_CANDIDATE
+                if let profile = myPublicationsProfile {
+                    Section {
+                        NavigationLink { myPublications(profile: profile) } label: {
+                            Label("Mes publications", systemImage: "square.stack")
+                        }
+                        .accessibilityIdentifier("kutana-my-publications")
+                    }
+                }
                 if appleSession.state == .signedIn {
                     Section("Échanges privés") {
                         ForEach(shareInbox.invitations) { invitation in
@@ -525,6 +533,46 @@ struct KutanaCloudPreview: View {
         }
         .id(appleSession.state == .signedIn ? appleSession.profileKey : nil)
     }
+
+    #if KUTANA_NATIVE_CANDIDATE
+    private var myPublicationsTest: Bool {
+        #if targetEnvironment(simulator)
+        return catalogue == nil && publishingTest &&
+            ProcessInfo.processInfo.arguments.contains("-kutanaMyPublicationsUITest")
+        #else
+        return false
+        #endif
+    }
+
+    private var myPublicationsProfile: String? {
+        if myPublicationsTest { return "synthetic-publications-profile" }
+        return appleSession.state == .signedIn ? appleSession.profileKey : nil
+    }
+
+    private func myPublicationsFixture() -> (jobs: [JobRecord], listings: [ListingRecord]) {
+        #if targetEnvironment(simulator)
+        return (Array(KutanaCatalogueFixtures.jobs.prefix(1)), Array(KutanaCatalogueFixtures.listings.prefix(1)))
+        #else
+        return ([], [])
+        #endif
+    }
+
+    private func myPublications(profile: String) -> some View {
+        KutanaMyPublications(catalogue: catalogue,
+                             isCurrentSession: { myPublicationsProfile == profile },
+                             fixture: myPublicationsTest ? myPublicationsFixture : nil,
+                             jobDetail: { job, owner in
+            detail(title: job.title, subtitle: job.company, label: job.contract_type, city: job.city,
+                   description: job.description, heading: "L’offre", symbol: "briefcase.fill",
+                   id: job.id, bookmarks: $savedJobs, nativeAction: .job(job), ownerScope: (owner, profile))
+        }, listingDetail: { listing, owner in
+            detail(title: listing.title, subtitle: price(listing.price_xaf), label: ListingCategories.title(listing.category),
+                   city: listing.city, description: listing.description, heading: "Description",
+                   symbol: categorySymbol(listing.category), id: listing.id, bookmarks: $savedListings,
+                   hasPhotos: (listing.photo_count ?? 0) > 0, nativeAction: .listing(listing), ownerScope: (owner, profile))
+        })
+    }
+    #endif
 
     private var favoriteJobs: [JobRecord] {
         let saved = bookmarkIDs(savedJobs)
@@ -968,10 +1016,25 @@ struct KutanaCloudPreview: View {
         return nil
     }
 
+    #if KUTANA_NATIVE_CANDIDATE
+    private func detailStatistics(id: UUID, action: NativeDetailAction?,
+                                  ownerScope: (account: CKRecord.ID, profile: String)?) -> some View {
+        Section("Statistiques") {
+            KutanaPublicPublicationStats()
+            if let ownerScope, myPublicationsProfile == ownerScope.profile, case .job? = action {
+                KutanaImportedApplicationCount(jobID: id, expectedOwner: ownerScope.account,
+                                               isCurrentSession: { myPublicationsProfile == ownerScope.profile },
+                                               fixture: myPublicationsTest)
+            }
+        }
+    }
+    #endif
+
     private func detail(title: String, subtitle: String, label: String, city: String,
                         description: String, heading: String, symbol: String,
                         id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false,
-                        contact: KutanaContactPolicy.Target? = nil, nativeAction: NativeDetailAction? = nil) -> some View {
+                        contact: KutanaContactPolicy.Target? = nil, nativeAction: NativeDetailAction? = nil,
+                        ownerScope: (account: CKRecord.ID, profile: String)? = nil) -> some View {
         let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
         return List {
             if hasPhotos, let catalogue {
@@ -997,7 +1060,8 @@ struct KutanaCloudPreview: View {
             }
             Section(heading) { Text(description).textSelection(.enabled) }
             #if KUTANA_NATIVE_CANDIDATE
-            if let nativeAction {
+            detailStatistics(id: id, action: nativeAction, ownerScope: ownerScope)
+            if ownerScope == nil, let nativeAction {
                 Section {
                     switch nativeAction {
                     case .job:
@@ -1031,8 +1095,8 @@ struct KutanaCloudPreview: View {
             }
         }
         #if KUTANA_NATIVE_CANDIDATE
-        .task(id: sellerKey(for: nativeAction)) {
-            guard let key = sellerKey(for: nativeAction) else { return }
+        .task(id: ownerScope == nil ? sellerKey(for: nativeAction) : nil) {
+            guard ownerScope == nil, let key = sellerKey(for: nativeAction) else { return }
             await verifyListingSeller(key)
         }
         #endif
