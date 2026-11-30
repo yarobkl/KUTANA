@@ -118,6 +118,16 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.uitests
+  KUTANANativeProfileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/KutanaNativeProfileUI]
+    dependencies:
+      - target: KUTANANative
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.profileuitests
 schemes:
   KUTANA-Native-Candidate:
     build:
@@ -127,6 +137,16 @@ schemes:
       config: Release
     archive:
       config: Release
+    management:
+      shared: true
+  KUTANA-Native-Profile-QA:
+    build:
+      targets:
+        KUTANANative: [test]
+        KUTANANativeProfileUITests: [test]
+    test:
+      config: Release
+      targets: [KUTANANativeProfileUITests]
     management:
       shared: true
   KUTANA-UX:

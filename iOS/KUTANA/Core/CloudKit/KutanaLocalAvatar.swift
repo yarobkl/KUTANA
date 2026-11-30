@@ -52,3 +52,79 @@ struct KutanaLocalAvatar {
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
     }
 }
+
+/// Optional, private profile. Uses the existing Apple-identity key and keeps
+/// legacy JPEGs readable until the profile is first explicitly saved.
+struct KutanaLocalProfile: Equatable {
+    var givenName = ""
+    var familyName = ""
+    var photo: Data?
+
+    var displayName: String {
+        [givenName, familyName].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+extension KutanaLocalAvatar {
+    enum ProfileError: Error { case invalidName, incompleteName, invalidFile }
+
+    private struct ProfileFile: Codable {
+        let givenName: String
+        let familyName: String
+        let photo: Data?
+    }
+
+    static func validatedNames(given: String, family: String) throws -> (String, String) {
+        func clean(_ input: String) throws -> String {
+            guard input.utf8.count <= 512,
+                  input.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else {
+                throw ProfileError.invalidName
+            }
+            let value = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard value.count <= 80 else { throw ProfileError.invalidName }
+            return value
+        }
+        let first = try clean(given)
+        let last = try clean(family)
+        guard first.isEmpty == last.isEmpty else { throw ProfileError.incompleteName }
+        return (first, last)
+    }
+
+    func loadProfile(for key: String) throws -> KutanaLocalProfile {
+        let file = try url(for: key).deletingPathExtension().appendingPathExtension("profile-v1.json")
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            // A bad legacy JPEG must not prevent editing the name or replacing the photo.
+            return KutanaLocalProfile(photo: try? load(for: key))
+        }
+        let metadata = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard metadata.isRegularFile == true, let size = metadata.fileSize,
+              (1...250_000).contains(size) else { throw ProfileError.invalidFile }
+        let value = try JSONDecoder().decode(ProfileFile.self, from: Data(contentsOf: file))
+        let names = try Self.validatedNames(given: value.givenName, family: value.familyName)
+        if let photo = value.photo, !(1...Self.maximumSize).contains(photo.count) {
+            throw StoreError.tooLarge
+        }
+        return KutanaLocalProfile(givenName: names.0, familyName: names.1, photo: value.photo)
+    }
+
+    @discardableResult
+    func saveProfile(_ profile: KutanaLocalProfile, for key: String) throws -> KutanaLocalProfile {
+        let file = try url(for: key).deletingPathExtension().appendingPathExtension("profile-v1.json")
+        let names = try Self.validatedNames(given: profile.givenName, family: profile.familyName)
+        if let photo = profile.photo, !(1...Self.maximumSize).contains(photo.count) {
+            throw StoreError.tooLarge
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let data = try encoder.encode(ProfileFile(givenName: names.0, familyName: names.1, photo: profile.photo))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(iOS)
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try data.write(to: file, options: .atomic)
+        #endif
+        // The new file is authoritative, including when the photo was removed.
+        try? remove(for: key)
+        return KutanaLocalProfile(givenName: names.0, familyName: names.1, photo: profile.photo)
+    }
+}

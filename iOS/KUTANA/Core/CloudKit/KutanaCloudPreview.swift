@@ -321,11 +321,24 @@ struct KutanaCloudPreview: View {
     private var accountTab: some View {
         NavigationStack {
             List {
+                #if targetEnvironment(simulator)
+                if identity == nil,
+                   let token = ProcessInfo.processInfo.environment["KUTANA_PROFILE_UI_TEST"],
+                   let id = UUID(uuidString: token) {
+                    Section {
+                        KutanaProfileRow(profileKey: KutanaLocalAvatar.key(for: id.uuidString), store: {
+                            let sample = try KutanaLocalAvatar.system()
+                            return KutanaLocalAvatar(directory: sample.directory
+                                .appendingPathComponent("SimulatorUITest", isDirectory: true))
+                        }) { true }
+                    }
+                }
+                #endif
                 Section {
                     switch appleSession.state {
                     case .signedIn:
                         if let key = appleSession.profileKey {
-                            KutanaAvatarEditor(profileKey: key) {
+                            KutanaProfileRow(profileKey: key) {
                                 appleSession.state == .signedIn && appleSession.profileKey == key
                             }
                             .id(key)
@@ -376,6 +389,7 @@ struct KutanaCloudPreview: View {
             .navigationTitle("Compte")
             .refreshable { await refreshIdentity() }
         }
+        .id(appleSession.state == .signedIn ? appleSession.profileKey : nil)
     }
 
     private var favoritesTab: some View {

@@ -400,6 +400,29 @@ import UniformTypeIdentifiers
         try avatars.remove(for: avatarKey)
         let clearedAvatar = try avatars.load(for: avatarKey)
         precondition(clearedAvatar == nil)
+        try avatars.save(photo.thumbnail, for: avatarKey)
+        let legacyProfile = try avatars.loadProfile(for: avatarKey)
+        precondition(legacyProfile.displayName.isEmpty && legacyProfile.photo == photo.thumbnail)
+        let firstSave = try avatars.saveProfile(
+            KutanaLocalProfile(givenName: "  Élise  Marie ", familyName: " N’Goma-Test ", photo: legacyProfile.photo),
+            for: avatarKey)
+        precondition(firstSave.displayName == "Élise Marie N’Goma-Test")
+        let persisted = try avatars.loadProfile(for: avatarKey)
+        let otherProfile = try avatars.loadProfile(for: wrongKey)
+        precondition(persisted == firstSave && otherProfile == KutanaLocalProfile())
+        do {
+            _ = try avatars.saveProfile(KutanaLocalProfile(givenName: "  ", familyName: "N’Goma-Test"), for: avatarKey)
+            fatalError("Must reject an incomplete name without overwriting the profile")
+        } catch KutanaLocalAvatar.ProfileError.incompleteName {}
+        do {
+            _ = try avatars.saveProfile(KutanaLocalProfile(givenName: String(repeating: "é", count: 81), familyName: "Nom"), for: avatarKey)
+            fatalError("Must reject an oversized name")
+        } catch KutanaLocalAvatar.ProfileError.invalidName {}
+        let preserved = try avatars.loadProfile(for: avatarKey)
+        precondition(preserved == firstSave)
+        let edited = try avatars.saveProfile(KutanaLocalProfile(givenName: "Élise", familyName: "林", photo: nil), for: avatarKey)
+        let reloaded = try avatars.loadProfile(for: avatarKey)
+        precondition(reloaded == edited && reloaded.displayName == "Élise 林" && reloaded.photo == nil)
         let report = try KutanaModerationReport.Draft(subject: .listing(listingID), reason: .misleading,
                                                          details: " Note fictive ")
         let reportRecord = KutanaModerationReport.privateRecord(report, now: now)

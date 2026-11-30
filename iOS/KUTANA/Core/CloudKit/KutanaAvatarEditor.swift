@@ -3,79 +3,187 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-struct KutanaAvatarEditor: View {
+struct KutanaProfileRow: View {
     let profileKey: String
+    let store: () throws -> KutanaLocalAvatar
     let isActive: @MainActor () -> Bool
-    @State private var photo: Data?
+    @State private var profile: KutanaLocalProfile?
+    @State private var failed = false
+
+    init(profileKey: String, store: @escaping () throws -> KutanaLocalAvatar = { try KutanaLocalAvatar.system() },
+         isActive: @escaping @MainActor () -> Bool) {
+        self.profileKey = profileKey
+        self.store = store
+        self.isActive = isActive
+    }
+
+    var body: some View {
+        Group {
+            if let profile {
+                NavigationLink {
+                    KutanaProfileEditor(profile: profile) { draft in
+                        guard isActive() else { throw CocoaError(.userCancelled) }
+                        self.profile = try store().saveProfile(draft, for: profileKey)
+                    }
+                } label: {
+                    HStack(spacing: 14) {
+                        KutanaProfilePortrait(photo: profile.photo, size: 52)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(profile.displayName.isEmpty ? "Mon profil" : profile.displayName)
+                                .font(.headline)
+                            Text(profile.displayName.isEmpty ? "Compléter mon profil" : "Modifier mon profil")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityLabel(profile.displayName.isEmpty ? "Compléter mon profil" : "Modifier mon profil")
+                .accessibilityValue(profile.displayName)
+                .accessibilityIdentifier("kutana-edit-profile")
+            } else if failed {
+                Button("Réessayer de charger mon profil", action: load)
+            } else {
+                ProgressView("Chargement du profil…")
+            }
+        }
+        .task(id: profileKey) { load() }
+    }
+
+    @MainActor private func load() {
+        do {
+            profile = try store().loadProfile(for: profileKey)
+            failed = false
+        } catch {
+            failed = true
+        }
+    }
+}
+
+private struct KutanaProfilePortrait: View {
+    let photo: Data?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let photo, let image = UIImage(data: photo) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable().scaledToFit().foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+}
+
+private struct KutanaProfileEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: KutanaLocalProfile
     @State private var selected: PhotosPickerItem?
     @State private var working = false
     @State private var notice: String?
+    let save: @MainActor (KutanaLocalProfile) throws -> Void
+
+    init(profile: KutanaLocalProfile, save: @escaping @MainActor (KutanaLocalProfile) throws -> Void) {
+        _draft = State(initialValue: profile)
+        self.save = save
+    }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            Group {
-                if let photo, let image = UIImage(data: photo) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "person.crop.circle.fill")
-                        .resizable().scaledToFit().foregroundStyle(.secondary)
+        Form {
+            Section("Identité") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Prénom(s)").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Prénom(s)", text: $draft.givenName)
+                        .textContentType(.givenName)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("kutana-profile-given-name")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Nom de famille").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Nom de famille", text: $draft.familyName)
+                        .textContentType(.familyName)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("kutana-profile-family-name")
                 }
             }
-            .frame(width: 62, height: 62)
-            .clipShape(Circle())
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 8) {
-                PhotosPicker(selection: $selected, matching: .images) {
-                    Text(photo == nil ? "Ajouter une photo de profil" : "Modifier la photo de profil")
+            Section {
+                HStack(spacing: 16) {
+                    KutanaProfilePortrait(photo: draft.photo, size: 62)
+                    PhotosPicker(selection: $selected, matching: .images) {
+                        Text(draft.photo == nil ? "Ajouter une photo de profil" : "Modifier la photo de profil")
+                    }
+                    .accessibilityIdentifier("kutana-profile-photo-picker")
+                    .disabled(working)
                 }
-                .accessibilityIdentifier("kutana-profile-photo-picker")
-                .disabled(working)
-                if photo != nil {
-                    Button("Retirer la photo", role: .destructive, action: remove)
-                        .buttonStyle(.borderless)
-                        .disabled(working)
+                if draft.photo != nil {
+                    Button("Retirer la photo", role: .destructive) {
+                        draft.photo = nil
+                        notice = nil
+                    }
+                    .accessibilityIdentifier("kutana-profile-remove-photo")
+                    .disabled(working)
                 }
-                if working { ProgressView("Préparation…") }
-                if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                if working { ProgressView("Préparation de la photo…") }
+            } header: {
+                Text("Photo de profil")
+            } footer: {
+                Text("Ton nom et ta photo restent sur cet iPhone. Ils ne sont pas publiés dans tes annonces.")
             }
         }
-        .task(id: profileKey) {
-            do { photo = try KutanaLocalAvatar.system().load(for: profileKey) }
-            catch { notice = "La photo de profil est indisponible." }
+        .navigationTitle("Modifier mon profil")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Enregistrer", action: commit)
+                    .accessibilityIdentifier("kutana-save-profile")
+                    .disabled(working)
+            }
         }
-        .onChange(of: selected) { _, next in
-            guard let next else { return }
-            working = true
-            Task { await importPhoto(next) }
+        .task(id: selected) {
+            guard let selected else { return }
+            await importPhoto(selected)
+        }
+        .alert("Profil", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK", role: .cancel) { notice = nil }
+        } message: { Text(notice ?? "") }
+    }
+
+    @MainActor private func commit() {
+        do {
+            try save(draft)
+            dismiss()
+        } catch KutanaLocalAvatar.ProfileError.incompleteName {
+            notice = "Renseigne ton prénom et ton nom, ou laisse les deux champs vides."
+        } catch KutanaLocalAvatar.ProfileError.invalidName {
+            notice = "Utilise au maximum 80 caractères par champ, sans retour à la ligne."
+        } catch {
+            notice = "Tes modifications n’ont pas été enregistrées. Réessaie."
         }
     }
 
     @MainActor private func importPhoto(_ item: PhotosPickerItem) async {
-        defer { working = false; selected = nil }
+        working = true
+        defer {
+            if !Task.isCancelled { working = false; selected = nil }
+        }
         do {
             guard let input = try await item.loadTransferable(type: Data.self) else {
-                notice = "Cette image n’est pas disponible."
+                if !Task.isCancelled { notice = "Cette image n’est pas disponible." }
                 return
             }
             let prepared = try await Task.detached(priority: .userInitiated) {
                 try KutanaListingPhotoDraft(data: input).thumbnail
             }.value
-            guard isActive() else { return }
-            try KutanaLocalAvatar.system().save(prepared, for: profileKey)
-            photo = prepared
-            notice = nil
+            try Task.checkCancellation()
+            draft.photo = prepared
         } catch {
-            notice = "Impossible d’utiliser cette image. Tu peux en choisir une autre."
+            if !Task.isCancelled { notice = "Impossible d’utiliser cette image. Tu peux en choisir une autre." }
         }
-    }
-
-    @MainActor private func remove() {
-        guard isActive() else { return }
-        do {
-            try KutanaLocalAvatar.system().remove(for: profileKey)
-            photo = nil
-            notice = nil
-        } catch { notice = "La photo n’a pas pu être retirée." }
     }
 }
 #endif
