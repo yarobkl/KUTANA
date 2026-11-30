@@ -130,8 +130,13 @@ actor KutanaCloudPublication {
                 return SavedRecord(saved)
             },
             fetchRecord: { id in
-                do { return SavedRecord(try await container.publicCloudDatabase.record(for: id)) }
-                catch let error as CKError where error.code == .unknownItem { return nil }
+                do {
+                    let result = try await container.publicCloudDatabase.records(for: [id], desiredKeys: ["state"])
+                    guard let record = try result[id]?.get() else { throw Rejection.unexpectedSavedRecord }
+                    return SavedRecord(record)
+                } catch let error as CKError where error.code == .unknownItem {
+                    return nil
+                }
             }
         )
     }

@@ -626,6 +626,15 @@ import UniformTypeIdentifiers
         let finalWrites = await stub.writtenIDs()
         precondition(finalWrites == [exactID, exactID, exactID], "Even a true retry writes the original ID")
         KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: retryScope)
+
+        // The operation may return a partial acknowledgement even though
+        // the authoritative record is already visible via direct lookup.
+        let partialScope = UUID().uuidString
+        await stub.setAcknowledgement(.init(id: exactID, creator: nil, kind: "PublicJob", state: "published"))
+        await stub.setRecord(good)
+        let reconciled = try await adapter().publish(review, confirmed: true, scope: partialScope)
+        precondition(reconciled == review.id)
+        KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: partialScope)
     }
 
     private actor PublicationTransportStub {
