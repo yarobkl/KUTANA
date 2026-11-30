@@ -15,16 +15,34 @@ final class KutanaNativeOwnedPublicationsUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 8))
     }
 
-    func testOwnedListingAndJobUseTheNativeDetailAndKeepApplicationsPrivate() {
+    private func openMyPublications(_ mode: [String]) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaMyPublicationsUITest", "-kutanaAccount"]
+        app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaAccount"] + mode
         app.launch()
         let menu = element("kutana-my-publications", in: app)
         waitForHittable(menu)
         menu.tap()
-        let ownerPage = app.navigationBars["Mes publications"]
-        XCTAssertTrue(ownerPage.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Mes publications"].waitForExistence(timeout: 8))
+        return app
+    }
+
+    func testEmptyCloudSnapshotShowsTheApprovedMessage() {
+        let app = openMyPublications(["-kutanaMyPublicationsUITest", "-kutanaMyPublicationsEmptyUITest"])
+        let empty = element("kutana-my-publications-empty", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 8))
+        XCTAssertTrue(empty.label.contains("Tu n’as encore rien publié.") || app.staticTexts["Tu n’as encore rien publié."].exists)
+        XCTAssertFalse(element("kutana-my-publications-sign-in", in: app).exists)
+    }
+
+    func testSignedOutMenuStaysVisibleWithoutShowingTheEmptyMessage() {
+        let app = openMyPublications([])
+        XCTAssertTrue(element("kutana-my-publications-sign-in", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(element("kutana-my-publications-empty", in: app).exists)
+    }
+
+    func testOwnedListingAndJobUseTheNativeDetailAndKeepApplicationsPrivate() {
+        let app = openMyPublications(["-kutanaMyPublicationsUITest"])
         let ownerListing = element("kutana-my-listing-00000000-0000-4000-8000-00000000000B", in: app)
         waitForHittable(ownerListing)
         ownerListing.tap()

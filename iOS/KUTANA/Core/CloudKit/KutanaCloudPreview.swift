@@ -480,13 +480,11 @@ struct KutanaCloudPreview: View {
                 }
                 Section("iCloud") { Text(status).foregroundStyle(.secondary) }
                 #if KUTANA_NATIVE_CANDIDATE
-                if let profile = myPublicationsProfile {
-                    Section {
-                        NavigationLink { myPublications(profile: profile) } label: {
-                            Label("Mes publications", systemImage: "square.stack")
-                        }
-                        .accessibilityIdentifier("kutana-my-publications")
+                Section {
+                    NavigationLink { myPublications(profile: myPublicationsProfile) } label: {
+                        Label("Mes publications", systemImage: "square.stack")
                     }
+                    .accessibilityIdentifier("kutana-my-publications")
                 }
                 if appleSession.state == .signedIn {
                     Section("Échanges privés") {
@@ -551,26 +549,33 @@ struct KutanaCloudPreview: View {
 
     private func myPublicationsFixture() -> (jobs: [JobRecord], listings: [ListingRecord]) {
         #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-kutanaMyPublicationsEmptyUITest") { return ([], []) }
         return (Array(KutanaCatalogueFixtures.jobs.prefix(1)), Array(KutanaCatalogueFixtures.listings.prefix(1)))
         #else
         return ([], [])
         #endif
     }
 
-    private func myPublications(profile: String) -> some View {
-        KutanaMyPublications(catalogue: catalogue,
-                             isCurrentSession: { myPublicationsProfile == profile },
-                             fixture: myPublicationsTest ? myPublicationsFixture : nil,
-                             jobDetail: { job, owner in
-            detail(title: job.title, subtitle: job.company, label: job.contract_type, city: job.city,
-                   description: job.description, heading: "L’offre", symbol: "briefcase.fill",
-                   id: job.id, bookmarks: $savedJobs, nativeAction: .job(job), ownerScope: (owner, profile))
-        }, listingDetail: { listing, owner in
-            detail(title: listing.title, subtitle: price(listing.price_xaf), label: ListingCategories.title(listing.category),
-                   city: listing.city, description: listing.description, heading: "Description",
-                   symbol: categorySymbol(listing.category), id: listing.id, bookmarks: $savedListings,
-                   hasPhotos: (listing.photo_count ?? 0) > 0, nativeAction: .listing(listing), ownerScope: (owner, profile))
-        })
+    private func myPublications(profile: String?) -> some View {
+        let fixture: KutanaMyPublications.Fixture? = myPublicationsTest ? { myPublicationsFixture() } : nil
+        return KutanaMyPublications(catalogue: catalogue,
+                                    isCurrentSession: { profile != nil && myPublicationsProfile == profile },
+                                    fixture: fixture,
+                                    jobDetail: { job, owner in AnyView(myJobDetail(job, owner: owner, profile: profile)) },
+                                    listingDetail: { listing, owner in AnyView(myListingDetail(listing, owner: owner, profile: profile)) })
+    }
+
+    private func myJobDetail(_ job: JobRecord, owner: CKRecord.ID, profile: String?) -> some View {
+        detail(title: job.title, subtitle: job.company, label: job.contract_type, city: job.city,
+               description: job.description, heading: "L’offre", symbol: "briefcase.fill",
+               id: job.id, bookmarks: $savedJobs, nativeAction: .job(job), ownerScope: profile.map { (owner, $0) })
+    }
+
+    private func myListingDetail(_ listing: ListingRecord, owner: CKRecord.ID, profile: String?) -> some View {
+        detail(title: listing.title, subtitle: price(listing.price_xaf), label: ListingCategories.title(listing.category),
+               city: listing.city, description: listing.description, heading: "Description",
+               symbol: categorySymbol(listing.category), id: listing.id, bookmarks: $savedListings,
+               hasPhotos: (listing.photo_count ?? 0) > 0, nativeAction: .listing(listing), ownerScope: profile.map { (owner, $0) })
     }
     #endif
 

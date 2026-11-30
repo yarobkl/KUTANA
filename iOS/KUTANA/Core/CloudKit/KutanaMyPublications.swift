@@ -2,12 +2,24 @@
 import CloudKit
 import SwiftUI
 
-struct KutanaMyPublications<JobDetail: View, ListingDetail: View>: View {
+struct KutanaMyPublications: View {
+    typealias Fixture = @MainActor () -> (jobs: [JobRecord], listings: [ListingRecord])
     let catalogue: KutanaCloudCatalogue?
     let isCurrentSession: @MainActor () -> Bool
-    var fixture: (@MainActor () -> (jobs: [JobRecord], listings: [ListingRecord]))? = nil
-    @ViewBuilder let jobDetail: (JobRecord, CKRecord.ID) -> JobDetail
-    @ViewBuilder let listingDetail: (ListingRecord, CKRecord.ID) -> ListingDetail
+    let fixture: Fixture?
+    let jobDetail: @MainActor (JobRecord, CKRecord.ID) -> AnyView
+    let listingDetail: @MainActor (ListingRecord, CKRecord.ID) -> AnyView
+
+    init(catalogue: KutanaCloudCatalogue?, isCurrentSession: @escaping @MainActor () -> Bool,
+         fixture: Fixture?,
+         jobDetail: @escaping @MainActor (JobRecord, CKRecord.ID) -> AnyView,
+         listingDetail: @escaping @MainActor (ListingRecord, CKRecord.ID) -> AnyView) {
+        self.catalogue = catalogue
+        self.isCurrentSession = isCurrentSession
+        self.fixture = fixture
+        self.jobDetail = jobDetail
+        self.listingDetail = listingDetail
+    }
 
     @State private var jobs: [JobRecord] = []
     @State private var listings: [ListingRecord] = []
@@ -23,57 +35,12 @@ struct KutanaMyPublications<JobDetail: View, ListingDetail: View>: View {
 
     var body: some View {
         List {
-            if let owner {
-                if !listings.isEmpty {
-                    Section("Annonces de vente") {
-                        ForEach(listings) { listing in
-                            NavigationLink { listingDetail(listing, owner) } label: {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(listing.title).font(.headline)
-                                        Text("\(listing.city) · \(listing.price_xaf.formatted(.number.locale(Locale(identifier: "fr_FR")))) FCFA")
-                                            .font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                } icon: { Image(systemName: "tag") }
-                            }
-                            .accessibilityIdentifier("kutana-my-listing-\(listing.id.uuidString)")
-                        }
-                    }
-                }
-                if !jobs.isEmpty {
-                    Section("Offres d’emploi") {
-                        ForEach(jobs) { job in
-                            NavigationLink { jobDetail(job, owner) } label: {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(job.title).font(.headline)
-                                        Text("\(job.company) · \(job.city)").font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                } icon: { Image(systemName: "briefcase") }
-                            }
-                            .accessibilityIdentifier("kutana-my-job-\(job.id.uuidString)")
-                        }
-                    }
-                }
-            }
-            if loading || !loaded && message == nil {
-                ProgressView("Recherche de tes publications…")
-            }
-            if let message {
-                Section {
-                    Text(message).foregroundStyle(.secondary)
-                    Button("Réessayer") { Task { await load(reset: true) } }
-                }
-            } else if loaded && hasMore {
-                Section {
-                    Button("Rechercher d’autres publications") { Task { await load(reset: false) } }
-                        .disabled(loading)
-                } footer: {
-                    Text("La recherche n’a pas encore parcouru tout le catalogue.")
-                }
-            } else if loaded && !loading && jobs.isEmpty && listings.isEmpty {
-                ContentUnavailableView("Aucune publication active", systemImage: "square.stack",
-                                       description: Text("Tes annonces et offres d’emploi publiées apparaîtront ici."))
+            if isCurrentSession() {
+                publicationRows
+            } else {
+                ContentUnavailableView("Connexion Apple nécessaire", systemImage: "person.crop.circle.badge.exclamationmark",
+                                       description: Text("Connecte-toi avec Apple dans Compte pour retrouver tes publications."))
+                    .accessibilityIdentifier("kutana-my-publications-sign-in")
             }
         }
         .navigationTitle("Mes publications")
@@ -90,6 +57,61 @@ struct KutanaMyPublications<JobDetail: View, ListingDetail: View>: View {
             nextListing = nil
             loaded = false
             message = "Le compte iCloud a changé. Vérifie la connexion puis réessaie."
+        }
+    }
+
+    @ViewBuilder private var publicationRows: some View {
+        if let owner {
+            if !listings.isEmpty {
+                Section("Annonces de vente") {
+                    ForEach(listings) { listing in
+                        NavigationLink { listingDetail(listing, owner) } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(listing.title).font(.headline)
+                                    Text("\(listing.city) · \(listing.price_xaf.formatted(.number.locale(Locale(identifier: "fr_FR")))) FCFA")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            } icon: { Image(systemName: "tag") }
+                        }
+                        .accessibilityIdentifier("kutana-my-listing-\(listing.id.uuidString)")
+                    }
+                }
+            }
+            if !jobs.isEmpty {
+                Section("Offres d’emploi") {
+                    ForEach(jobs) { job in
+                        NavigationLink { jobDetail(job, owner) } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(job.title).font(.headline)
+                                    Text("\(job.company) · \(job.city)").font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            } icon: { Image(systemName: "briefcase") }
+                        }
+                        .accessibilityIdentifier("kutana-my-job-\(job.id.uuidString)")
+                    }
+                }
+            }
+        }
+        if loading || !loaded && message == nil {
+            ProgressView("Recherche de tes publications…")
+        }
+        if let message {
+            Section {
+                Text(message).foregroundStyle(.secondary)
+                Button("Réessayer") { Task { await load(reset: true) } }
+            }
+        } else if loaded && hasMore {
+            Section {
+                Button("Rechercher d’autres publications") { Task { await load(reset: false) } }
+                    .disabled(loading)
+            } footer: {
+                Text("La recherche n’a pas encore parcouru tout le catalogue.")
+            }
+        } else if loaded && !loading && jobs.isEmpty && listings.isEmpty {
+            ContentUnavailableView("Tu n’as encore rien publié.", systemImage: "square.stack")
+                .accessibilityIdentifier("kutana-my-publications-empty")
         }
     }
 
