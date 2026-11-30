@@ -46,6 +46,14 @@ final class KutanaNativePublicationUITests: XCTestCase {
         item.tap()
     }
 
+    private func assertPublishPill(_ item: XCUIElement, in app: XCUIApplication) {
+        bringIntoView(item, in: app)
+        XCTAssertTrue(item.isHittable)
+        XCTAssertEqual(item.label, "Publier mon annonce")
+        XCTAssertGreaterThanOrEqual(item.frame.height, 55.5)
+        XCTAssertGreaterThan(item.frame.width, app.frame.width * 0.78)
+    }
+
     private func enter(_ text: String, at id: String, in app: XCUIApplication) {
         let item = element(id, in: app)
         tap(item, in: app, scroll: true)
@@ -81,7 +89,8 @@ final class KutanaNativePublicationUITests: XCTestCase {
         enter("une semaine sur deux", at: "kutana-job-rhythm", in: app)
         enter("Poste RH.", at: "kutana-job-description", in: app)
         let publish = app.buttons["kutana-post-job"]
-        tap(publish, in: app, scroll: true)
+        assertPublishPill(publish, in: app)
+        tap(publish, in: app)
         XCTAssertTrue(element("kutana-job-published", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(app.navigationBars["Aperçu"].exists)
         tap(app.buttons["Retour aux offres"].firstMatch, in: app)
@@ -128,7 +137,8 @@ final class KutanaNativePublicationUITests: XCTestCase {
         }
         XCTAssertEqual(title.value as? String, "Radio")
         let button = app.buttons["kutana-review-listing"]
-        tap(button, in: app, scroll: true)
+        assertPublishPill(button, in: app)
+        tap(button, in: app)
         tap(app.buttons["kutana-cancel-publication-login"], in: app, scroll: true)
         XCTAssertTrue(app.navigationBars["Déposer une annonce"].exists)
         tap(button, in: app, scroll: true)

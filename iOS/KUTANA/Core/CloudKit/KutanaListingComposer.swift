@@ -105,9 +105,9 @@ struct KutanaListingComposer: View {
                     } else if uncertain {
                         KutanaPublicationPendingNotice(check: verify)
                     } else {
-                        Button(reference == nil ? "Publier mon annonce" : "Réessayer cette publication", action: validate)
+                        KutanaPublishPill(title: reference == nil ? "Publier mon annonce" : "Réessayer cette publication",
+                                          id: "kutana-review-listing", action: validate)
                             .disabled(processing)
-                            .accessibilityIdentifier("kutana-review-listing")
                     }
                     if let auth, askingLogin && !auth.ready() {
                         auth.controls { askingLogin = false }

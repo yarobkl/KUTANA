@@ -152,6 +152,42 @@ struct KutanaPublicationPendingNotice: View {
     }
 }
 
+/// The same full-width publish affordance in the Vente and Emploi forms.
+struct KutanaPublishPill: View {
+    let title: String
+    let id: String
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button { action() } label: {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PublishPillStyle())
+        .accessibilityIdentifier(id)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+
+    private struct PublishPillStyle: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
+        private let gold = Color(red: 235.0 / 255, green: 196.0 / 255, blue: 142.0 / 255)
+        private let ink = Color(red: 34.0 / 255, green: 27.0 / 255, blue: 22.0 / 255)
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(ink)
+                .background(gold, in: Capsule())
+                .opacity(isEnabled ? (configuration.isPressed ? 0.87 : 1) : 0.56)
+        }
+    }
+}
+
 /// A single status row occupies the publish button's place until there is an
 /// authoritative result. The moving arc has a constant length, not a percent.
 struct KutanaPublicationIndicator: View {
@@ -194,7 +230,12 @@ struct KutanaPublicationIndicator: View {
             .accessibilityHidden(true)
             Text(caption).fontWeight(confirmed ? .semibold : .regular)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 56)
         .accessibilityElement(children: .ignore)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
         .accessibilityLabel(caption)
         .accessibilityIdentifier(confirmed ? id : (checking ? "kutana-publication-checking" : "kutana-publication-sending"))
     }

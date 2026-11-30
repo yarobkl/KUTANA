@@ -57,8 +57,8 @@ struct KutanaJobPublisherSheet: View {
                 Section {
                     switch status {
                     case .editing:
-                        Button(reference == nil ? "Publier mon annonce" : "Réessayer cette publication", action: publish)
-                            .accessibilityIdentifier("kutana-post-job")
+                        KutanaPublishPill(title: reference == nil ? "Publier mon annonce" : "Réessayer cette publication",
+                                          id: "kutana-post-job", action: publish)
                     case .sending, .checking, .published:
                         KutanaPublicationIndicator(confirmed: status == .published, checking: status == .checking,
                                                    title: "Offre publiée", id: "kutana-job-published")
