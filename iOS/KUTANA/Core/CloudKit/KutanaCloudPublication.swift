@@ -1,17 +1,28 @@
 import CloudKit
+import CryptoKit
 import Foundation
+import os
 
-/// An isolated staging adapter. Only an explicitly confirmed immutable draft
-/// may cross the public boundary. It has no access to private data.
+/// Public publication only. Reconciliation always uses the same immutable record ID,
+/// never a catalogue search (which can lag or be filtered), never an overwrite.
 actor KutanaCloudPublication {
+    enum Kind: String, Sendable {
+        case listing = "PublicListing"
+        case job = "PublicJob"
+    }
+
     enum Draft: Sendable {
         case listing(ListingDraftInput, photos: [KutanaListingPhotoDraft] = [])
         case job(JobDraftInput)
+
+        var kind: Kind {
+            switch self { case .listing: .listing; case .job: .job }
+        }
     }
 
     struct Review: Sendable {
         let draft: Draft
-        fileprivate let id: UUID
+        let id: UUID
 
         init(_ draft: Draft, id: UUID = UUID()) {
             self.draft = draft
@@ -22,33 +33,93 @@ actor KutanaCloudPublication {
     struct SavedRecord: Sendable {
         let id: CKRecord.ID
         let creator: CKRecord.ID?
+        let kind: String
+        let state: String?
+
+        init(id: CKRecord.ID, creator: CKRecord.ID?, kind: String, state: String?) {
+            self.id = id
+            self.creator = creator
+            self.kind = kind
+            self.state = state
+        }
+
+        init(_ record: CKRecord) {
+            self.init(id: record.recordID, creator: record.creatorUserRecordID,
+                      kind: record.recordType, state: record["state"] as? String)
+        }
     }
 
     enum Rejection: Error, Equatable {
-        case notConfirmed, iCloudUnavailable, unexpectedSavedRecord
+        case notConfirmed, iCloudUnavailable, unexpectedSavedRecord, serverRefused, localPreparationFailed, pendingDraftMismatch
+    }
+
+    enum Verification: Equatable, Sendable {
+        case published, missing, unresolved
+    }
+
+    /// Only a random ID and one-way digests are retained; never store the
+    /// form fields, images, CloudKit system ID or Apple sign-in ID.
+    struct Pending: Codable, Equatable, Sendable {
+        let id: UUID
+        let content: String
+        let owner: String
+    }
+
+    nonisolated static func pending(kind: Kind, scope: String) -> Pending? {
+        guard let data = UserDefaults.standard.data(forKey: pendingKey(kind, scope)) else { return nil }
+        return try? JSONDecoder().decode(Pending.self, from: data)
+    }
+
+    private nonisolated static func pendingKey(_ kind: Kind, _ scope: String) -> String {
+        "kutana.pendingPublication.v1." + kind.rawValue + "." + digest(Data(scope.utf8))
+    }
+
+    private nonisolated static func store(_ pending: Pending?, kind: Kind, scope: String) {
+        let key = pendingKey(kind, scope)
+        if let pending, let encoded = try? JSONEncoder().encode(pending) {
+            UserDefaults.standard.set(encoded, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    private nonisolated static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated static func fingerprint(_ draft: Draft) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        switch draft {
+        case .job(let input):
+            return digest(try encoder.encode(input))
+        case .listing(let input, let photos):
+            let parts = [digest(try encoder.encode(input))] + photos.map { digest($0.jpeg) }
+            return digest(Data(parts.joined(separator: ":").utf8))
+        }
     }
 
     private let accountStatus: () async throws -> CKAccountStatus
     private let creatorID: () async throws -> CKRecord.ID
     private let createRecord: (CKRecord) async throws -> SavedRecord
+    private let fetchRecord: (CKRecord.ID) async throws -> SavedRecord?
+    private static let log = Logger(subsystem: "fr.yaroconsulting.kutana", category: "publication")
 
     init(accountStatus: @escaping () async throws -> CKAccountStatus,
          creatorID: @escaping () async throws -> CKRecord.ID,
-         createRecord: @escaping (CKRecord) async throws -> SavedRecord) {
+         createRecord: @escaping (CKRecord) async throws -> SavedRecord,
+         fetchRecord: @escaping (CKRecord.ID) async throws -> SavedRecord? = { _ in nil }) {
         self.accountStatus = accountStatus
         self.creatorID = creatorID
         self.createRecord = createRecord
+        self.fetchRecord = fetchRecord
     }
 
-    /// This transport relies on server-side role assignments; a release still
-    /// requires verification that only the verified creator can edit or delete.
     static func live(container: CKContainer) -> KutanaCloudPublication {
         KutanaCloudPublication(
             accountStatus: { try await container.accountStatus() },
             creatorID: { try await container.userRecordID() },
             createRecord: { newRecord in
-                // Only submit a new record without a change tag. Never fetch and
-                // overwrite after a conflict. CloudKit enforces Creator rights.
                 let result = try await container.publicCloudDatabase.modifyRecords(
                     saving: [newRecord], deleting: [],
                     savePolicy: .ifServerRecordUnchanged, atomically: true
@@ -56,33 +127,119 @@ actor KutanaCloudPublication {
                 guard let saved = try result.saveResults[newRecord.recordID]?.get() else {
                     throw Rejection.unexpectedSavedRecord
                 }
-                return SavedRecord(id: saved.recordID, creator: saved.creatorUserRecordID)
+                return SavedRecord(saved)
+            },
+            fetchRecord: { id in
+                do { return SavedRecord(try await container.publicCloudDatabase.record(for: id)) }
+                catch let error as CKError where error.code == .unknownItem { return nil }
             }
         )
     }
 
     @discardableResult
-    func publish(_ review: Review, confirmed: Bool, now: Date = .now) async throws -> UUID {
+    func publish(_ review: Review, confirmed: Bool, scope: String? = nil, now: Date = .now) async throws -> UUID {
         guard confirmed else { throw Rejection.notConfirmed }
-        guard try await accountStatus() == .available else { throw Rejection.iCloudUnavailable }
-        let creator = try await creatorID()
+        let creator = try await currentCreator()
         let displayID = KutanaPublicRecordFactory.displayID(for: creator)
+        let kind = review.draft.kind
+        let pending = scope.flatMap { Self.pending(kind: kind, scope: $0) }
+        let marker = Pending(id: review.id, content: try Self.fingerprint(review.draft),
+                             owner: displayID.uuidString)
+        if let pending, pending != marker { throw Rejection.pendingDraftMismatch }
+        let retrying = pending != nil
         let record: CKRecord
         var directory: URL?
         defer { KutanaCloudListingMedia.remove(directory) }
         switch review.draft {
         case .listing(let input, let photos):
             record = KutanaPublicRecordFactory.listing(input, id: review.id, displayID: displayID, publishedAt: now)
-            directory = try KutanaCloudListingMedia.prepare(photos, for: record)
+            // Photo errors here cannot indicate a write: CloudKit hasn't been called.
+            do { directory = try KutanaCloudListingMedia.prepare(photos, for: record) }
+            catch { throw Rejection.localPreparationFailed }
         case .job(let input):
             record = KutanaPublicRecordFactory.job(input, id: review.id, displayID: displayID, publishedAt: now)
         }
-        let saved = try await createRecord(record)
-        // A response mismatch is an uncertain outcome, not a signal to retry
-        // with a new ID. Reconcile against this review's original record first.
-        guard saved.id == record.recordID, saved.creator == creator else {
-            throw Rejection.unexpectedSavedRecord
+
+        if retrying {
+            switch await verify(record.recordID, kind: review.draft.kind, creator: creator) {
+            case .published: return review.id
+            case .unresolved: throw Rejection.unexpectedSavedRecord
+            case .missing: break
+            }
         }
-        return review.id
+
+        if let scope { Self.store(marker, kind: kind, scope: scope) }
+        do {
+            let saved = try await createRecord(record)
+            if matches(saved, id: record.recordID, kind: kind, creator: creator) { return review.id }
+            Self.log.notice("Save response lacked matching authoritative publication metadata")
+        } catch {
+            // Diagnostics must never include record IDs, account IDs, draft fields, or raw CloudKit error strings.
+            if let cloudError = Self.itemError(error, id: record.recordID) as? CKError {
+                Self.log.notice("Publication save CloudKit error code: \(cloudError.code.rawValue, privacy: .public)")
+                if !retrying && Self.isDefinitiveRefusal(cloudError.code) {
+                    if let scope { Self.store(nil, kind: kind, scope: scope) }
+                    throw Rejection.serverRefused
+                }
+            }
+        }
+
+        if await verify(record.recordID, kind: kind, creator: creator) == .published { return review.id }
+        throw Rejection.unexpectedSavedRecord
+    }
+
+    /// Safe to expose as a "Vérifier" button: no CloudKit write ever occurs here.
+    func check(_ id: UUID, kind: Kind, scope: String? = nil) async throws -> Verification {
+        let creator = try await currentCreator()
+        if let scope {
+            guard let marker = Self.pending(kind: kind, scope: scope), marker.id == id,
+                  marker.owner == KutanaPublicRecordFactory.displayID(for: creator).uuidString
+            else { return .unresolved }
+        }
+        return await verify(CKRecord.ID(recordName: id.uuidString.lowercased()), kind: kind, creator: creator)
+    }
+
+    /// Keep the receipt across process interruption until the verified success
+    /// screen is acknowledged explicitly, including after a sheet swipe.
+    nonisolated static func acknowledge(_ id: UUID, kind: Kind, scope: String) {
+        guard pending(kind: kind, scope: scope)?.id == id else { return }
+        store(nil, kind: kind, scope: scope)
+    }
+
+    private func currentCreator() async throws -> CKRecord.ID {
+        do {
+            guard try await accountStatus() == .available else { throw Rejection.iCloudUnavailable }
+            return try await creatorID()
+        } catch { throw Rejection.iCloudUnavailable }
+    }
+
+    private func verify(_ id: CKRecord.ID, kind: Kind, creator: CKRecord.ID) async -> Verification {
+        do {
+            guard let saved = try await fetchRecord(id) else { return .missing }
+            return matches(saved, id: id, kind: kind, creator: creator) ? .published : .unresolved
+        } catch {
+            if let cloudError = error as? CKError {
+                Self.log.notice("Publication verification CloudKit error code: \(cloudError.code.rawValue, privacy: .public)")
+            }
+            return .unresolved
+        }
+    }
+
+    private func matches(_ saved: SavedRecord, id: CKRecord.ID, kind: Kind, creator: CKRecord.ID) -> Bool {
+        saved.id == id && saved.creator == creator && saved.kind == kind.rawValue && saved.state == "published"
+    }
+
+    private static func itemError(_ error: Error, id: CKRecord.ID) -> Error {
+        guard let cloudError = error as? CKError, cloudError.code == .partialFailure else { return error }
+        return cloudError.partialErrorsByItemID?[id] ?? error
+    }
+
+    private static func isDefinitiveRefusal(_ code: CKError.Code) -> Bool {
+        switch code {
+        case .permissionFailure, .invalidArguments, .constraintViolation, .badContainer, .missingEntitlement, .quotaExceeded, .notAuthenticated:
+            true
+        default:
+            false
+        }
     }
 }

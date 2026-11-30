@@ -16,6 +16,9 @@ struct KutanaListingComposer: View {
     @State private var posting = false
     @State private var posted = false
     @State private var uncertain = false
+    @State private var checking = false
+    @State private var reference: UUID?
+    @State private var scope: String?
     @State private var category = "Électroménager"
     @State private var picked: [PhotosPickerItem] = []
     @State private var photos: [KutanaListingPhotoDraft] = []
@@ -97,14 +100,13 @@ struct KutanaListingComposer: View {
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section {
                     if posted {
-                        Label("Annonce publiée", systemImage: "checkmark.circle")
-                            .accessibilityIdentifier("kutana-listing-published")
+                        KutanaPublicationSuccess(title: "Annonce publiée", id: "kutana-listing-published")
                     } else if posting {
-                        ProgressView("Publication…")
+                        ProgressView(checking ? "Vérification…" : "Publication…")
                     } else if uncertain {
-                        Text("Publication non confirmée. Regarde dans Annonces avant de réessayer.")
+                        KutanaPublicationPendingNotice(check: verify)
                     } else {
-                        Button("Publier mon annonce", action: validate)
+                        Button(reference == nil ? "Publier mon annonce" : "Réessayer cette publication", action: validate)
                             .disabled(processing)
                             .accessibilityIdentifier("kutana-review-listing")
                     }
@@ -122,14 +124,27 @@ struct KutanaListingComposer: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(posted ? "Retour aux annonces" : "Fermer", action: { dismiss() }).disabled(posting)
+                    Button(posted ? "Retour aux annonces" : "Fermer") {
+                        if posted, let reference, let scope, scope == auth?.scope() {
+                            KutanaCloudPublication.acknowledge(reference, kind: .listing, scope: scope)
+                        }
+                        dismiss()
+                    }.disabled(posting)
                 }
             }
             .interactiveDismissDisabled(posting)
             .sheet(item: $review) { snapshot in
                 KutanaListingReviewSheet(snapshot: snapshot, submission: submission)
             }
+            .sensoryFeedback(.success, trigger: posted) { _, confirmed in confirmed }
             .task { await loadVisualQAFixturesIfRequested() }
+            .task(id: auth?.scope()) {
+                guard !posting, !posted, !uncertain, let current = auth?.scope(),
+                      let pending = KutanaCloudPublication.pending(kind: .listing, scope: current) else { return }
+                reference = pending.id
+                scope = current
+                uncertain = true
+            }
             .onChange(of: picked) { _, selection in
                 guard !selection.isEmpty else { return }
                 processing = true
@@ -178,10 +193,19 @@ struct KutanaListingComposer: View {
             let place = PublicationPlace(country: KutanaPublicationLocation.name(for: country), city: city, district: district)
             let draft = try ListingDraftInput(category: category, title: title, description: description,
                                               city: city, price: price, publicLocation: place)
-            let snapshot = KutanaListingReviewSnapshot(input: draft, photos: photos)
             error = nil
             if let auth, !auth.ready() { askingLogin = true; return }
             askingLogin = false
+            let current = auth?.scope()
+            if let current, let pending = KutanaCloudPublication.pending(kind: .listing, scope: current),
+               reference != pending.id {
+                reference = pending.id
+                scope = current
+                uncertain = true
+                return
+            }
+            guard scope == nil || scope == current else { error = "Reconnecte le même compte pour reprendre."; return }
+            let snapshot = KutanaListingReviewSnapshot(id: reference ?? UUID(), input: draft, photos: photos)
             guard let submission else {
                 #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
                 review = snapshot
@@ -190,20 +214,55 @@ struct KutanaListingComposer: View {
                 #endif
                 return
             }
+            let isRetry = reference != nil
+            reference = snapshot.id
+            scope = current
             posting = true
             Task { @MainActor in
                 defer { posting = false }
                 do {
                     try await submission.send(snapshot)
+                    guard auth?.ready() != false, auth?.scope() == current else { dismiss(); return }
                     posted = true
-                } catch KutanaCloudPublication.Rejection.iCloudUnavailable {
-                    error = "Connecte-toi à iCloud pour publier."
                 } catch {
-                    uncertain = true
+                    let result = KutanaPublicationFormStatus.after(error, retrying: isRetry)
+                    self.error = result.message
+                    uncertain = result.status == .pending
+                    if result.clearReference { reference = nil; scope = nil }
                 }
             }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor private func verify() {
+        guard uncertain, !posting, let reference, let submission,
+              auth?.ready() != false, auth?.scope() == scope else {
+            error = "Reconnecte le même compte pour vérifier l’annonce."
+            return
+        }
+        let current = scope
+        error = nil
+        checking = true
+        posting = true
+        Task { @MainActor in
+            defer { checking = false; posting = false }
+            do {
+                let result = try await submission.check(reference)
+                guard auth?.ready() != false, auth?.scope() == current else { return }
+                switch result {
+                case .published:
+                    uncertain = false
+                    posted = true
+                case .missing:
+                    error = "Annonce introuvable pour l’instant. Tu peux reprendre avec le même brouillon, sans créer de doublon."
+                    uncertain = false
+                case .unresolved: break
+                }
+            } catch {
+                self.error = "Vérification indisponible. Réessaie quand iCloud est accessible."
+            }
         }
     }
 
@@ -225,14 +284,29 @@ struct KutanaListingComposer: View {
 /// A review represents the exact fields and order visible on screen. Subsequent
 /// edits create a different snapshot; drafts are never implicitly published.
 struct KutanaListingReviewSnapshot: Identifiable, Sendable {
-    let id = UUID()
+    let id: UUID
     let input: ListingDraftInput
     let photos: [KutanaListingPhotoDraft]
+
+    init(id: UUID = UUID(), input: ListingDraftInput, photos: [KutanaListingPhotoDraft]) {
+        self.id = id
+        self.input = input
+        self.photos = photos
+    }
 }
 
 struct KutanaListingSubmission {
     let isTest: Bool
     let send: @MainActor (KutanaListingReviewSnapshot) async throws -> Void
+    let check: @MainActor (UUID) async throws -> KutanaCloudPublication.Verification
+
+    init(isTest: Bool,
+         send: @escaping @MainActor (KutanaListingReviewSnapshot) async throws -> Void,
+         check: @escaping @MainActor (UUID) async throws -> KutanaCloudPublication.Verification = { _ in .unresolved }) {
+        self.isTest = isTest
+        self.send = send
+        self.check = check
+    }
 }
 
 struct KutanaListingReviewSheet: View {

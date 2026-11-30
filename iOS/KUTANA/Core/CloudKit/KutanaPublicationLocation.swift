@@ -101,6 +101,7 @@ struct KutanaPublicationLocation: View {
 struct KutanaPublicationAuth {
     let ready: () -> Bool
     let complete: (Result<ASAuthorization, any Error>) -> Void
+    var scope: () -> String? = { nil }
     var simulateLogin: (() -> Void)? = nil
 
     @ViewBuilder func controls(cancel: @escaping () -> Void) -> some View {
@@ -113,6 +114,65 @@ struct KutanaPublicationAuth {
         }
         Button("Continuer le brouillon", action: cancel)
             .accessibilityIdentifier("kutana-cancel-publication-login")
+    }
+}
+#endif
+
+#if DEBUG || KUTANA_NATIVE_CANDIDATE
+enum KutanaPublicationFormStatus: Equatable {
+    case editing, sending, checking, published, pending
+
+    var busy: Bool { self == .sending || self == .checking }
+
+    static func after(_ error: Error, retrying: Bool) -> (status: Self, message: String?, clearReference: Bool) {
+        switch error as? KutanaCloudPublication.Rejection {
+        case .some(.iCloudUnavailable):
+            return (retrying ? .pending : .editing, "Connecte-toi à iCloud pour publier.", !retrying)
+        case .some(.localPreparationFailed):
+            return (.editing, "Les photos n’ont pas pu être préparées. Vérifie les images puis réessaie.", !retrying)
+        case .some(.serverRefused):
+            return (.editing, "iCloud a refusé la publication. Vérifie ton compte et réessaie.", true)
+        case .some(.notConfirmed):
+            return (retrying ? .pending : .editing, "Reconnecte-toi avec Apple pour publier.", !retrying)
+        case .some(.pendingDraftMismatch):
+            return (.editing, "Reprends exactement le brouillon précédent avec le même compte. Rien de nouveau n’a été envoyé.", false)
+        default:
+            return (.pending, nil, false)
+        }
+    }
+}
+
+struct KutanaPublicationPendingNotice: View {
+    let check: () -> Void
+    var body: some View {
+        Text("En attente de confirmation. Vérifie l’état avant de renvoyer ton brouillon.")
+            .accessibilityIdentifier("kutana-publication-pending")
+        Button("Vérifier la publication", action: check)
+            .accessibilityIdentifier("kutana-check-publication")
+    }
+}
+
+struct KutanaPublicationSuccess: View {
+    let title: String
+    let id: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(KutanaTheme.accent)
+                .scaleEffect(reduceMotion || appeared ? 1 : 0.78)
+                .accessibilityHidden(true)
+        }
+        .fontWeight(.semibold)
+        .accessibilityIdentifier(id)
+        .onAppear {
+            guard !reduceMotion else { appeared = true; return }
+            withAnimation(.smooth(duration: 0.28)) { appeared = true }
+        }
     }
 }
 #endif

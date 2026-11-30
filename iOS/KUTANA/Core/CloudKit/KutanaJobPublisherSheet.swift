@@ -5,16 +5,24 @@ import SwiftUI
 struct KutanaJobPublisherSheet: View {
     let auth: KutanaPublicationAuth
     let refresh: @MainActor () async -> Void
-    let send: @MainActor (KutanaCloudPublication.Review) async throws -> Void
+    let send: @MainActor (KutanaCloudPublication.Review, String?) async throws -> Void
+    let check: @MainActor (UUID, String?) async throws -> KutanaCloudPublication.Verification
+
     init(auth: KutanaPublicationAuth, refresh: @escaping @MainActor () async -> Void,
-         send: @escaping @MainActor (KutanaCloudPublication.Review) async throws -> Void = { review in
-        let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
-        try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true)
-    }) {
+         send: @escaping @MainActor (KutanaCloudPublication.Review, String?) async throws -> Void = { review, scope in
+             let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
+             try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true, scope: scope)
+         },
+         check: @escaping @MainActor (UUID, String?) async throws -> KutanaCloudPublication.Verification = { id, scope in
+             let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
+             return try await KutanaCloudPublication.live(container: container).check(id, kind: .job, scope: scope)
+         }) {
         self.auth = auth
         self.refresh = refresh
         self.send = send
+        self.check = check
     }
+
     @Environment(\.dismiss) private var dismiss
     @State private var country = ""
     @State private var city = ""
@@ -26,8 +34,9 @@ struct KutanaJobPublisherSheet: View {
     @State private var details = ""
     @State private var errorText: String?
     @State private var askingLogin = false
-    @State private var status = Status.editing
-    private enum Status: Equatable { case editing, sending, published, uncertain }
+    @State private var status = KutanaPublicationFormStatus.editing
+    @State private var reference: UUID?
+    @State private var scope: String?
 
     var body: some View {
         NavigationStack {
@@ -48,15 +57,16 @@ struct KutanaJobPublisherSheet: View {
                 Section {
                     switch status {
                     case .editing:
-                        Button("Publier mon annonce", action: publish)
+                        Button(reference == nil ? "Publier mon annonce" : "Réessayer cette publication", action: publish)
                             .accessibilityIdentifier("kutana-post-job")
                     case .sending:
                         ProgressView("Publication…")
+                    case .checking:
+                        ProgressView("Vérification…")
                     case .published:
-                        Label("Offre publiée", systemImage: "checkmark.circle")
-                            .accessibilityIdentifier("kutana-job-published")
-                    case .uncertain:
-                        Text("Publication non confirmée. Regarde dans Emploi avant de réessayer.")
+                        KutanaPublicationSuccess(title: "Offre publiée", id: "kutana-job-published")
+                    case .pending:
+                        KutanaPublicationPendingNotice(check: verify)
                     }
                     if askingLogin && !auth.ready() {
                         auth.controls { askingLogin = false }
@@ -72,11 +82,24 @@ struct KutanaJobPublisherSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(status == .published ? "Retour aux offres" : "Fermer") { dismiss() }
-                        .disabled(status == .sending)
+                    Button(status == .published ? "Retour aux offres" : "Fermer") {
+                        if status == .published, let reference, let scope, scope == auth.scope() {
+                            KutanaCloudPublication.acknowledge(reference, kind: .job, scope: scope)
+                        }
+                        dismiss()
+                    }
+                        .disabled(status.busy)
                 }
             }
-            .interactiveDismissDisabled(status == .sending)
+            .interactiveDismissDisabled(status.busy)
+            .sensoryFeedback(.success, trigger: status == .published) { _, confirmed in confirmed }
+            .task(id: auth.scope()) {
+                guard status == .editing, let current = auth.scope(),
+                      let pending = KutanaCloudPublication.pending(kind: .job, scope: current) else { return }
+                reference = pending.id
+                scope = current
+                status = .pending
+            }
         }
     }
 
@@ -89,23 +112,64 @@ struct KutanaJobPublisherSheet: View {
             errorText = nil
             guard auth.ready() else { askingLogin = true; return }
             askingLogin = false
+            let current = auth.scope()
+            if let current, let pending = KutanaCloudPublication.pending(kind: .job, scope: current),
+               reference != pending.id {
+                reference = pending.id
+                scope = current
+                status = .pending
+                return
+            }
+            guard scope == nil || scope == current else { errorText = "Reconnecte le même compte pour reprendre."; return }
+            let item = KutanaCloudPublication.Review(.job(draft), id: reference ?? UUID())
+            let isRetry = reference != nil
+            reference = item.id
+            scope = current
             status = .sending
             Task { @MainActor in
                 do {
-                    try await send(.init(.job(draft)))
-                    guard auth.ready() else { dismiss(); return }
-                    status = .published
-                    await refresh()
-                } catch KutanaCloudPublication.Rejection.iCloudUnavailable {
-                    errorText = "Connecte-toi à iCloud pour publier."
-                    status = .editing
+                    try await send(item, current)
+                    guard auth.ready(), auth.scope() == current else { dismiss(); return }
+                    complete()
                 } catch {
-                    status = .uncertain
+                    let result = KutanaPublicationFormStatus.after(error, retrying: isRetry)
+                    errorText = result.message
+                    status = result.status
+                    if result.clearReference { reference = nil; scope = nil }
                 }
             }
-        } catch {
-            errorText = error.localizedDescription
+        } catch { errorText = error.localizedDescription }
+    }
+
+    @MainActor private func verify() {
+        guard status == .pending, let reference, auth.ready(), scope == auth.scope() else {
+            errorText = "Reconnecte le même compte pour vérifier l’offre."
+            return
         }
+        let current = scope
+        errorText = nil
+        status = .checking
+        Task { @MainActor in
+            do {
+                let result = try await check(reference, current)
+                guard auth.ready(), auth.scope() == current else { status = .pending; return }
+                switch result {
+                case .published: complete()
+                case .missing:
+                    errorText = "Offre introuvable pour l’instant. Tu peux reprendre avec le même brouillon, sans créer de doublon."
+                    status = .editing
+                case .unresolved: status = .pending
+                }
+            } catch {
+                errorText = "Vérification indisponible. Réessaie quand iCloud est accessible."
+                status = .pending
+            }
+        }
+    }
+
+    @MainActor private func complete() {
+        status = .published
+        Task { @MainActor in await refresh() }
     }
 }
 #endif

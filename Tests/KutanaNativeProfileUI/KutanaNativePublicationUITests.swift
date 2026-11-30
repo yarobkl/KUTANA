@@ -1,10 +1,11 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
+        if delayed { app.launchArguments += ["-kutanaPublicationDelayed"] }
         app.launch()
         return app
     }
@@ -83,6 +84,23 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Aperçu"].exists)
         tap(app.buttons["Retour aux offres"].firstMatch, in: app)
         XCTAssertTrue(app.navigationBars["Emploi"].waitForExistence(timeout: 8))
+    }
+
+    func testDelayedCloudAcknowledgementDoesNotShowSuccessBeforeVerifiedRead() {
+        let app = launch(market: false, delayed: true)
+        tap(element("kutana-open-job-publisher", in: app), in: app)
+        selectLocation(in: app, changeCountry: false)
+        enter("RH", at: "kutana-job-title", in: app)
+        enter("AB", at: "kutana-job-company", in: app)
+        enter("une semaine sur deux", at: "kutana-job-rhythm", in: app)
+        enter("Poste RH.", at: "kutana-job-description", in: app)
+        tap(app.buttons["kutana-post-job"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-pending", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(element("kutana-job-published", in: app).exists)
+        XCTAssertFalse(app.buttons["kutana-post-job"].exists)
+        tap(app.buttons["kutana-check-publication"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-job-published", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(element("kutana-publication-pending", in: app).exists)
     }
 
     func testListingWritingKeepsDraftAndPublishesFromSameScreen() {

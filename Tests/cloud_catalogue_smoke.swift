@@ -179,7 +179,7 @@ import UniformTypeIdentifiers
                 precondition(record.recordChangeTag == nil)
                 let item = try KutanaCloudDecoding.listing(record, now: now)
                 precondition(item.seller_id == publicAuthor)
-                return .init(id: record.recordID, creator: appleOpaqueID)
+                return .init(id: record.recordID, creator: appleOpaqueID, kind: record.recordType, state: "published")
             }
         )
         let first = try await publisher.publish(review, confirmed: true, now: now)
@@ -188,12 +188,13 @@ import UniformTypeIdentifiers
         let differentCreator = KutanaCloudPublication(
             accountStatus: { .available },
             creatorID: { appleOpaqueID },
-            createRecord: { .init(id: $0.recordID, creator: .init(recordName: "other-synthetic-user")) }
+            createRecord: { .init(id: $0.recordID, creator: .init(recordName: "other-synthetic-user"), kind: $0.recordType, state: "published") }
         )
         do {
             _ = try await differentCreator.publish(review, confirmed: true, now: now)
             fatalError("Must not report success for the wrong creator")
         } catch KutanaCloudPublication.Rejection.unexpectedSavedRecord {}
+        try await verifyPublicationRecovery(job: shortJob, creator: appleOpaqueID)
         let chosenRecipient = CKRecord.ID(recordName: "synthetic-recipient")
         let reviewedShare = KutanaPrivateInvitation.Review(kind: .applicationCV, recipientID: chosenRecipient)
         let mockURL = URL(fileURLWithPath: "/dev/null")
@@ -304,7 +305,7 @@ import UniformTypeIdentifiers
                                                              maximumBytes: 180_000)
                 let image = try KutanaCloudListingMedia.read(record["photo1"] as? CKAsset, maximumBytes: 1_500_000)
                 precondition(cover == photo.thumbnail && image == photo.jpeg)
-                return .init(id: record.recordID, creator: appleOpaqueID)
+                return .init(id: record.recordID, creator: appleOpaqueID, kind: record.recordType, state: "published")
             }
         )
         _ = try await publishingMedia.publish(reviewedMedia, confirmed: true, now: now)
@@ -312,7 +313,7 @@ import UniformTypeIdentifiers
             let oversizedReview = KutanaCloudPublication.Review(.listing(sampleDraft, photos: Array(repeating: photo, count: 6)))
             _ = try await publishingMedia.publish(oversizedReview, confirmed: true, now: now)
             fatalError("Must not call transport with more than five photos")
-        } catch KutanaCloudListingMedia.MediaError.tooMany {}
+        } catch KutanaCloudPublication.Rejection.localPreparationFailed {}
         var withdraw = try KutanaSellerLifecycle(listingID: listingID, state: .published, action: .withdraw)
         precondition(withdraw.next == .savePrivateSnapshot)
         do {
@@ -559,4 +560,87 @@ import UniformTypeIdentifiers
         precondition(KutanaWritingPolicy.cleaned("    ", maximum: 120) == nil)
         print("Native CloudKit catalogue decoding: OK (synthetic records; no iCloud account or server used)")
     }
+
+    private static func verifyPublicationRecovery(job: JobDraftInput, creator: CKRecord.ID) async throws {
+        let review = KutanaCloudPublication.Review(.job(job))
+        let scope = UUID().uuidString
+        let stub = PublicationTransportStub()
+        let exactID = CKRecord.ID(recordName: review.id.uuidString.lowercased())
+        let good = KutanaCloudPublication.SavedRecord(id: exactID, creator: creator, kind: "PublicJob", state: "published")
+        func adapter(creatorID: CKRecord.ID = creator) -> KutanaCloudPublication {
+            KutanaCloudPublication(accountStatus: { .available }, creatorID: { creatorID },
+                                  createRecord: { record in try await stub.save(record) },
+                                  fetchRecord: { id in
+                                      precondition(id == exactID, "Reconciliation must use the exact attempted ID")
+                                      return await stub.read()
+                                  })
+        }
+
+        do {
+            try await adapter().publish(review, confirmed: true, scope: scope)
+            fatalError("A lost acknowledgement plus missing read is not success")
+        } catch KutanaCloudPublication.Rejection.unexpectedSavedRecord {}
+        precondition(KutanaCloudPublication.pending(kind: .job, scope: scope)?.id == review.id)
+        let missing = try await adapter().check(review.id, kind: .job, scope: scope)
+        precondition(missing == .missing)
+        let differentJob = try JobDraftInput(title: "Caisse", company: "AA", city: "Brazzaville", contract: "CDD",
+            description: "Brouillon différent.", publicLocation: PublicationPlace(country: "Congo-Brazzaville", city: "Brazzaville", district: ""))
+        do {
+            try await adapter().publish(.init(.job(differentJob), id: review.id), confirmed: true, scope: scope)
+            fatalError("Retry may not replace the original immutable draft")
+        } catch KutanaCloudPublication.Rejection.pendingDraftMismatch {}
+        do {
+            try await adapter().publish(.init(.job(job)), confirmed: true, scope: scope)
+            fatalError("Retry may not generate a second record ID")
+        } catch KutanaCloudPublication.Rejection.pendingDraftMismatch {}
+        do {
+            try await adapter(creatorID: CKRecord.ID(recordName: "another-cloud-account"))
+                .publish(review, confirmed: true, scope: scope)
+            fatalError("Retry must remain tied to the original CloudKit creator")
+        } catch KutanaCloudPublication.Rejection.pendingDraftMismatch {}
+        await stub.setRecord(.init(id: exactID, creator: creator, kind: "PublicJob", state: "withdrawn"))
+        let withdrawn = try await adapter().check(review.id, kind: .job, scope: scope)
+        precondition(withdrawn == .unresolved)
+        await stub.setRecord(.init(id: exactID, creator: creator, kind: "PublicListing", state: "published"))
+        let wrongKind = try await adapter().check(review.id, kind: .job, scope: scope)
+        precondition(wrongKind == .unresolved)
+        await stub.setRecord(good)
+        let verified = try await adapter().check(review.id, kind: .job, scope: scope)
+        precondition(verified == .published)
+        let restored = try await adapter().publish(review, confirmed: true, scope: scope)
+        precondition(restored == review.id)
+        let writes = await stub.writtenIDs()
+        precondition(writes == [exactID], "A verified receipt resolves without any second write")
+        KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: scope)
+        precondition(KutanaCloudPublication.pending(kind: .job, scope: scope) == nil)
+
+        let retryScope = UUID().uuidString
+        await stub.setRecord(nil)
+        do {
+            try await adapter().publish(review, confirmed: true, scope: retryScope)
+            fatalError("First ambiguous attempt should retain the reference")
+        } catch KutanaCloudPublication.Rejection.unexpectedSavedRecord {}
+        await stub.setAcknowledgement(good)
+        let republished = try await adapter().publish(review, confirmed: true, scope: retryScope)
+        precondition(republished == review.id)
+        let finalWrites = await stub.writtenIDs()
+        precondition(finalWrites == [exactID, exactID, exactID], "Even a true retry writes the original ID")
+        KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: retryScope)
+    }
+
+    private actor PublicationTransportStub {
+        private var ids: [CKRecord.ID] = []
+        private var record: KutanaCloudPublication.SavedRecord?
+        private var acknowledgement: KutanaCloudPublication.SavedRecord?
+        func save(_ attempt: CKRecord) throws -> KutanaCloudPublication.SavedRecord {
+            ids.append(attempt.recordID)
+            guard let acknowledgement else { throw CocoaError(.fileWriteUnknown) }
+            return acknowledgement
+        }
+        func read() -> KutanaCloudPublication.SavedRecord? { record }
+        func writtenIDs() -> [CKRecord.ID] { ids }
+        func setRecord(_ value: KutanaCloudPublication.SavedRecord?) { record = value }
+        func setAcknowledgement(_ value: KutanaCloudPublication.SavedRecord) { acknowledgement = value }
+    }
+
 }

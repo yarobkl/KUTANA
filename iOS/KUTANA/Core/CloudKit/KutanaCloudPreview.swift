@@ -128,25 +128,30 @@ struct KutanaCloudPreview: View {
                 fixtureSignedIn = true
             })
         }
-        return KutanaPublicationAuth(ready: { publicationAuthorized }, complete: appleSession.consume)
+        return KutanaPublicationAuth(ready: { publicationAuthorized }, complete: appleSession.consume, scope: { appleSession.profileKey })
     }
 
     private var listingPublication: KutanaListingSubmission? {
         if publishingTest {
-            return KutanaListingSubmission(isTest: true) { snapshot in
+            return KutanaListingSubmission(isTest: true, send: { snapshot in
                 guard snapshot.input.p_city == "Brazzaville",
                       snapshot.input.p_description.contains("Moungali") else {
                     throw CocoaError(.fileWriteUnknown)
                 }
-            }
+            })
         }
         #if KUTANA_NATIVE_CANDIDATE
-        return KutanaListingSubmission(isTest: false) { draft in
+        return KutanaListingSubmission(isTest: false, send: { draft in
             guard publicationAuthorized, let key = appleSession.profileKey else {
                 throw KutanaCloudPublication.Rejection.notConfirmed
             }
             try await makeListingSubmission(profileKey: key, isTest: false).send(draft)
-        }
+        }, check: { id in
+            guard publicationAuthorized, let key = appleSession.profileKey else {
+                throw KutanaCloudPublication.Rejection.notConfirmed
+            }
+            return try await makeListingSubmission(profileKey: key, isTest: false).check(id)
+        })
         #elseif KUTANA_CLOUD_QA && !targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-kutanaDevelopmentPublication"),
            appleSession.state == .signedIn, let profileKey = appleSession.profileKey {
@@ -157,16 +162,24 @@ struct KutanaCloudPreview: View {
     }
 
     private func makeListingSubmission(profileKey: String, isTest: Bool) -> KutanaListingSubmission {
-        KutanaListingSubmission(isTest: isTest) { snapshot in
+        KutanaListingSubmission(isTest: isTest, send: { snapshot in
             guard appleSession.state == .signedIn, appleSession.profileKey == profileKey,
                   !isTest || snapshot.input.p_title.hasPrefix("[QA KUTANA]") else {
                 throw KutanaCloudPublication.Rejection.notConfirmed
             }
             let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
             let review = KutanaCloudPublication.Review(.listing(snapshot.input, photos: snapshot.photos), id: snapshot.id)
-            try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true)
-            await loadListings()
-        }
+            try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true, scope: profileKey)
+            Task { @MainActor in await loadListings() }
+        }, check: { id in
+            guard appleSession.state == .signedIn, appleSession.profileKey == profileKey else {
+                throw KutanaCloudPublication.Rejection.notConfirmed
+            }
+            let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
+            let result = try await KutanaCloudPublication.live(container: container).check(id, kind: .listing, scope: profileKey)
+            if result == .published { Task { @MainActor in await loadListings() } }
+            return result
+        })
     }
 
     private var jobSearchScope: KutanaCloudSearch { .init(text: jobSearch, filter: contract) }
@@ -274,13 +287,15 @@ struct KutanaCloudPreview: View {
             #if KUTANA_NATIVE_CANDIDATE
             .sheet(item: $jobPublisher) { _ in
                 if publishingTest {
-                    KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review in
+                    let delayed = ProcessInfo.processInfo.arguments.contains("-kutanaPublicationDelayed")
+                    KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
                         guard case .job(let input) = review.draft, input.p_city == "Brazzaville",
                               input.p_description.contains("Moungali"),
                               input.p_description.contains("une semaine sur deux") else {
                             throw CocoaError(.fileWriteUnknown)
                         }
-                    })
+                        if delayed { throw KutanaCloudPublication.Rejection.unexpectedSavedRecord }
+                    }, check: { _ in delayed ? .published : .unresolved })
                 } else {
                     KutanaJobPublisherSheet(auth: publicationAuth, refresh: { await loadJobs() })
                 }
