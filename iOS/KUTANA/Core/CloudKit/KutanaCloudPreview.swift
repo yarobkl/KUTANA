@@ -20,10 +20,11 @@ struct KutanaCloudPreview: View {
     @StateObject private var threads = KutanaNativeThreadStore()
     @ObservedObject private var shareInbox = KutanaNativeShareInbox.shared
     @State private var privateSheet: NativePrivateSheet?
+    @State private var jobPublisher: JobPublisher?
+    private struct JobPublisher: Identifiable { let id: String }
     @State private var privateError: String?
     private struct NativePrivateSheet: Identifiable {
         enum Content {
-            case jobPublication(String)
             case application(JobRecord, String)
             case chat(UUID, CKRecord.ID)
             case invitation(KutanaNativeShareInbox.Invitation, CKRecord.ID, String)
@@ -105,7 +106,23 @@ struct KutanaCloudPreview: View {
         #endif
     }
 
+    private var publishingTest: Bool {
+        #if targetEnvironment(simulator)
+        return catalogue == nil && ProcessInfo.processInfo.arguments.contains("-kutanaPublicationUITest")
+        #else
+        return false
+        #endif
+    }
+
     private var listingPublication: KutanaListingSubmission? {
+        if publishingTest {
+            return KutanaListingSubmission(isTest: true) { snapshot in
+                guard snapshot.input.p_city == "Brazzaville",
+                      snapshot.input.p_description.contains("Moungali") else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+        }
         guard appleSession.state == .signedIn, let profileKey = appleSession.profileKey else { return nil }
         #if KUTANA_NATIVE_CANDIDATE
         return makeListingSubmission(profileKey: profileKey, isTest: false)
@@ -157,11 +174,11 @@ struct KutanaCloudPreview: View {
         }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
-                shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
+                shareInbox.clear(); threads.clearDisplay(); privateSheet = nil; jobPublisher = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
-            threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
+            threads.clearDisplay(); shareInbox.clear(); privateSheet = nil; jobPublisher = nil
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
             Button("Fermer", role: .cancel) { privateError = nil }
@@ -226,15 +243,35 @@ struct KutanaCloudPreview: View {
                 #if KUTANA_NATIVE_CANDIDATE
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        if publishingTest {
+                            jobPublisher = .init(id: "simulator-test")
+                            return
+                        }
                         guard appleSession.state == .signedIn, let key = appleSession.profileKey else {
                             tab = .account
                             return
                         }
-                        privateSheet = .init(content: .jobPublication(key))
+                        jobPublisher = .init(id: key)
                     } label: { Label("Publier une offre", systemImage: "plus") }
+                        .accessibilityIdentifier("kutana-open-job-publisher")
                 }
                 #endif
             }
+            #if KUTANA_NATIVE_CANDIDATE
+            .sheet(item: $jobPublisher) { request in
+                if publishingTest {
+                    KutanaJobPublisherSheet(isCurrentSession: { true }, refresh: {}, send: { review in
+                        guard case .job(let input) = review.draft, input.p_city == "Brazzaville",
+                              input.p_description.contains("Moungali"),
+                              input.p_description.contains("une semaine sur deux") else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                    })
+                } else {
+                    KutanaJobPublisherSheet(isCurrentSession: { signedIn(as: request.id) }, refresh: { await loadJobs() })
+                }
+            }
+            #endif
             .refreshable { await loadJobs() }
             .task(id: [jobSearch, contract ?? ""]) {
                 if catalogue == nil {
@@ -251,7 +288,7 @@ struct KutanaCloudPreview: View {
         NavigationStack(path: $marketPath) {
             List {
                 if marketSearch.isEmpty {
-                    catalogueControls(items: ["Électroménager", "Véhicules", "Meubles", "Informatique", "Mode"], selection: $category,
+                    catalogueControls(items: ListingCategories.all, selection: $category,
                                       subtitle: "Acheter et vendre au Congo", market: true)
                 }
                 let visible = listings.filter {
@@ -264,7 +301,7 @@ struct KutanaCloudPreview: View {
                             HStack(spacing: 6) {
                                 NavigationLink(value: item.id) {
                                     row(title: item.title, subtitle: price(item.price_xaf),
-                                        city: item.city, label: item.category,
+                                        city: item.city, label: ListingCategories.title(item.category),
                                         icon: categorySymbol(item.category), isMarket: true,
                                         coverID: item.photo_count.map { $0 > 0 } == true ? item.id : nil)
                                 }
@@ -298,7 +335,7 @@ struct KutanaCloudPreview: View {
             .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    filterMenu("Catégorie", selection: $category, values: ["Véhicules", "Meubles", "Informatique", "Mode", "Électroménager"] + listings.map(\.category))
+                    filterMenu("Catégorie", selection: $category, values: ListingCategories.all + listings.map(\.category))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
@@ -498,7 +535,7 @@ struct KutanaCloudPreview: View {
                             selection.wrappedValue = selected ? nil : value
                         } label: {
                             if market {
-                                Label(value, systemImage: categorySymbol(value)).fixedSize()
+                                Label(ListingCategories.title(value), systemImage: categorySymbol(value)).fixedSize()
                             } else {
                                 Text(value).fixedSize()
                             }
@@ -512,6 +549,7 @@ struct KutanaCloudPreview: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .accessibilityIdentifier(market ? "kutana-market-category-strip" : "kutana-job-category-strip")
         }
         .padding(.vertical, 7)
         .listRowBackground(Color.clear)
@@ -525,6 +563,19 @@ struct KutanaCloudPreview: View {
         case "Informatique": "laptopcomputer"
         case "Mode": "tshirt"
         case "Électroménager": "refrigerator"
+        case "Téléphones": "iphone"
+        case "TV, audio et photo": "tv"
+        case "Maison": "house"
+        case "Bricolage et jardin": "hammer"
+        case "Sport et loisirs": "figure.run"
+        case "Livres et fournitures scolaires": "book"
+        case "Jeux et consoles": "gamecontroller"
+        case "Bébé et enfants": "teddybear"
+        case "Beauté et soins": "sparkles"
+        case "Matériel professionnel": "briefcase"
+        case "Pièces et accessoires auto": "wrench.and.screwdriver"
+        case "Accessoires pour animaux": "pawprint"
+        case "Autres": "ellipsis.circle"
         default: "tag"
         }
     }
@@ -597,8 +648,6 @@ struct KutanaCloudPreview: View {
 
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
-        case .jobPublication(let key):
-            KutanaJobPublisherSheet(isCurrentSession: { signedIn(as: key) }, refresh: { await loadJobs() })
         case .application(let job, let key):
             KutanaApplicationSenderSheet(jobID: job.id, jobTitle: job.title, recruiterLabel: job.company,
                                         expectedProfileKey: key) { candidate in signedIn(as: candidate) }
@@ -756,14 +805,14 @@ struct KutanaCloudPreview: View {
             Picker(name, selection: selection) {
                 Text("Tous").tag(String?.none)
                 ForEach(Array(Set(values)).sorted(), id: \.self) { value in
-                    Text(value).tag(String?.some(value))
+                    Text(name == "Catégorie" ? ListingCategories.title(value) : value).tag(String?.some(value))
                 }
             }
         } label: {
             Label("Filtrer", systemImage: "line.3.horizontal.decrease.circle")
         }
         .accessibilityLabel(name)
-        .accessibilityValue(selection.wrappedValue ?? "Tous")
+        .accessibilityValue(selection.wrappedValue.map { name == "Catégorie" ? ListingCategories.title($0) : $0 } ?? "Tous")
     }
 
     @ViewBuilder
@@ -853,6 +902,7 @@ struct KutanaCloudPreview: View {
         guard let catalogue else {
             #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
             listings = KutanaCatalogueFixtures.listings
+            if publishingTest { listings += KutanaCatalogueFixtures.extraCategories }
             marketState = .ready
             if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = listings.first?.id {
                 marketPath = [id]

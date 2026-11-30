@@ -14,6 +14,9 @@ enum KutanaCatalogueFixtures {
         listing(13, "Clavier sans fil", "Informatique", "Brazzaville", 22000)
     ]
 
+    static let extraCategories = [listing(14, "Manette de recette", "Jeux et consoles", "Brazzaville", 1000),
+                                  listing(15, "Objet divers de recette", "Autres", "Brazzaville", 1000)]
+
     private static func fixtureID(_ index: UInt8) -> UUID {
         UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, index))
     }

@@ -7,6 +7,17 @@ import UniformTypeIdentifiers
 
 @main struct CloudCatalogueSmoke {
     static func main() async throws {
+        let place = PublicationPlace(country: "Congo-Brazzaville", city: "Brazzaville", district: "Moungali")
+        let shortJob = try JobDraftInput(title: "RH", company: "AB", city: place.city, contract: "CDI",
+                                        description: "Poste RH.", publicLocation: place, workRhythm: "une semaine sur deux")
+        precondition(shortJob.p_description == "Poste RH.\n\nLieu : Brazzaville, Moungali, Congo-Brazzaville\n\nRythme : une semaine sur deux")
+        let longDescription = String(repeating: "x", count: 12_500)
+        let longListing = try ListingDraftInput(category: "Jeux et consoles", title: "Jeu", description: longDescription,
+                                                city: place.city, price: "500", publicLocation: place)
+        precondition(longListing.p_description.hasPrefix(longDescription))
+        let legacyListing = try ListingDraftInput(category: "Autres", title: "Objet", description: "Une ancienne description.",
+                                                  city: place.city, price: "500")
+        precondition(legacyListing.p_category == "Autres" && ListingCategories.title(legacyListing.p_category) == "Autre")
         try await KutanaPrivateConversationRouteSmoke.verify()
         try KutanaPrivateApplicationAccessSmoke.verify()
         var writes = 0

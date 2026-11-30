@@ -1,0 +1,81 @@
+name: KUTANA native publication QA
+on:
+  push:
+    branches: [fix/kutana-job-posting-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-candidate:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Validate Swift source parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -frontend -parse iOS/KUTANA/App/KUTANAApp.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaNativeSplash.swift
+          swiftc -frontend -parse iOS/KUTANA/Core/CloudKit/KutanaWritingAssistBox.swift
+      - name: Apple-native catalogue mapping tests
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macosx13.0" \
+            iOS/KUTANA/Core/Domain/Models.swift \
+            iOS/KUTANA/Core/Domain/Drafts.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudCatalogue.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudIdentity.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateCloud.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPublicRecordFactory.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudPublication.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateInvitation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaListingPhotos.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudListingMedia.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaSellerLifecycle.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateSellerArchive.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateMessage.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaLocalAvatar.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaModerationReport.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRead.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationWrite.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaContactPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaApplicationPDF.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRoute.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaOutgoingConversationInvitation.swift \
+            Tests/KutanaPrivateConversationRouteSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateApplicationTransfer.swift \
+            Tests/KutanaPrivateApplicationAccessSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaRecognition.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaFeaturedRotation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaAlertPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaWritingPolicy.swift \
+            iOS/KUTANA/Core/Storage/SecureTokenStore.swift \
+            Tests/cloud_catalogue_smoke.swift -o /tmp/kutana-cloud-catalogue
+          /tmp/kutana-cloud-catalogue
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Compile native Release for physical iPhone without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -project KUTANA.xcodeproj \
+            -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Exercise both native publication paths on iPhone Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(data, reverse=True) if ".iOS-" in runtime for d in data[runtime] if d["name"].startswith("iPhone") and d["isAvailable"]))')"
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests \
+            -resultBundlePath "$RUNNER_TEMP/kutana-publication.xcresult" CODE_SIGNING_ALLOWED=NO test
+      - name: Archive profile test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kutana-publication-qa
+          path: ${{ runner.temp }}/kutana-publication.xcresult
+          if-no-files-found: ignore

@@ -24,7 +24,7 @@ struct KutanaWritingAssistBox: View {
     private var locale: Locale { Locale(identifier: "fr") }
 
     var body: some View {
-        if Self.supports(locale) {
+        if Self.supports(locale) || simulated {
             Section {
                 Button {
                     let captured = input
@@ -41,29 +41,33 @@ struct KutanaWritingAssistBox: View {
                         .font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("kutana-writing-assist-error")
                 }
+                if let suggestion {
+                    Divider()
+                    Text("Suggestion").font(.headline)
+                    if !suggestion.title.isEmpty { Text(suggestion.title).font(.headline) }
+                    Text(suggestion.body)
+                    Button("Utiliser ce texte") {
+                        use(suggestion.title, suggestion.body)
+                        self.suggestion = nil
+                    }
+                    .buttonStyle(.borderless)
+                    Button("Fermer la suggestion") { self.suggestion = nil }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("kutana-close-writing-suggestion")
+                }
             } footer: {
                 Text("Apple Intelligence, sur l’appareil. Relis la proposition avant de l’utiliser.")
             }
-            .sheet(item: $suggestion) { suggested in
-                NavigationStack {
-                    List {
-                        if !suggested.title.isEmpty { Text(suggested.title).font(.headline) }
-                        Text(suggested.body)
-                        Section {
-                            Button("Utiliser ce texte") {
-                                use(suggested.title, suggested.body)
-                                suggestion = nil
-                            }
-                            Text("Utiliser ne publie ni n’envoie rien. Tu peux encore modifier le texte.")
-                                .font(.footnote)
-                        }
-                    }
-                    .navigationTitle("Suggestion")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { suggestion = nil } } }
-                }
-            }
         }
+    }
+
+    private var simulated: Bool {
+        #if targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("-kutanaVisualQA") && args.contains("-kutanaPublicationUITest")
+        #else
+        return false
+        #endif
     }
 
     private static func supports(_ locale: Locale) -> Bool {
@@ -77,6 +81,10 @@ struct KutanaWritingAssistBox: View {
     }
 
     @MainActor private func prepare(input: String) async {
+        if simulated {
+            suggestion = Suggestion(title: "Suggestion de test", body: "Texte de test, sans appel à Apple Intelligence.")
+            return
+        }
         guard !busy, Self.supports(locale),
               let source = KutanaWritingPolicy.cleaned(input, maximum: 3_000) else { return }
         busy = true

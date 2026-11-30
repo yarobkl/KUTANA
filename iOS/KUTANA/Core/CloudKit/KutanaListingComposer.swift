@@ -10,6 +10,11 @@ struct KutanaListingComposer: View {
     @State private var description = ""
     @State private var price = ""
     @State private var city = ""
+    @State private var country = ""
+    @State private var district = ""
+    @State private var posting = false
+    @State private var posted = false
+    @State private var uncertain = false
     @State private var category = "Électroménager"
     @State private var picked: [PhotosPickerItem] = []
     @State private var photos: [KutanaListingPhotoDraft] = []
@@ -18,12 +23,12 @@ struct KutanaListingComposer: View {
     @State private var review: KutanaListingReviewSnapshot?
     let submission: KutanaListingSubmission?
     init(submission: KutanaListingSubmission? = nil) { self.submission = submission }
-    private let categories = ["Téléphones", "Informatique", "Électroménager", "Meubles", "Véhicules",
-                              "Mode", "Maison", "Matériel professionnel", "Autres"]
 
     var body: some View {
         NavigationStack {
             Form {
+                KutanaPublicationLocation(country: $country, city: $city, district: $district)
+                    .disabled(posting || posted || uncertain)
                 Section {
                     if !photos.isEmpty {
                         ForEach(photos) { photo in
@@ -67,32 +72,51 @@ struct KutanaListingComposer: View {
                 } footer: {
                     Text("La photo principale apparaît dans les résultats. Rien n’est envoyé depuis cet aperçu.")
                 }
+                .disabled(posting || posted || uncertain)
                 Section("Ton annonce") {
-                    TextField("Titre", text: $title)
+                    TextField("Titre", text: $title).accessibilityIdentifier("kutana-listing-title")
                     Picker("Catégorie", selection: $category) {
-                        ForEach(categories, id: \.self) { Text($0).tag($0) }
+                        ForEach(ListingCategories.all, id: \.self) { Text(ListingCategories.title($0)).tag($0) }
                     }
                     TextField("Prix en FCFA", text: $price).keyboardType(.numberPad)
-                    TextField("Ville", text: $city)
+                        .accessibilityIdentifier("kutana-listing-price")
                     TextField("État, détails et lieu de retrait", text: $description, axis: .vertical)
                         .lineLimit(3...6)
+                        .accessibilityIdentifier("kutana-listing-description")
                 }
+                .disabled(posting || posted || uncertain)
                 KutanaWritingAssistBox(mode: .listing, input: title + "\n" + description) { proposedTitle, proposedText in
                     title = proposedTitle
                     description = proposedText
                 }
+                .disabled(posting || posted || uncertain)
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section {
-                    Button("Vérifier mon annonce", action: validate)
-                        .disabled(processing)
-                        .accessibilityIdentifier("kutana-review-listing")
+                    if posted {
+                        Label("Annonce publiée", systemImage: "checkmark.circle")
+                            .accessibilityIdentifier("kutana-listing-published")
+                    } else if posting {
+                        ProgressView("Publication…")
+                    } else if uncertain {
+                        Text("Publication non confirmée. Regarde dans Annonces avant de réessayer.")
+                    } else {
+                        Button("Publier mon annonce", action: validate)
+                            .disabled(processing)
+                            .accessibilityIdentifier("kutana-review-listing")
+                    }
+                } footer: {
+                    Text("Les informations et les photos de ton annonce seront publiques.")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Déposer une annonce")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer", action: { dismiss() }) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(posted ? "Retour aux annonces" : "Fermer", action: { dismiss() }).disabled(posting)
+                }
             }
+            .interactiveDismissDisabled(posting)
             .sheet(item: $review) { snapshot in
                 KutanaListingReviewSheet(snapshot: snapshot, submission: submission)
             }
@@ -114,6 +138,7 @@ struct KutanaListingComposer: View {
             description = "Bon état. À récupérer à Moungali. Exemple de test."
             price = "85000"
             city = "Brazzaville"
+            country = "CG"
         }
         let colors: [UIColor] = [.systemBlue, .systemOrange]
         let size = CGSize(width: 128, height: 96)
@@ -138,11 +163,34 @@ struct KutanaListingComposer: View {
         }
     }
 
-    private func validate() {
+    @MainActor private func validate() {
+        guard !posting, !posted, !uncertain else { return }
         do {
-            let draft = try ListingDraftInput(category: category, title: title, description: description, city: city, price: price)
-            review = KutanaListingReviewSnapshot(input: draft, photos: photos)
+            let place = PublicationPlace(country: KutanaPublicationLocation.name(for: country), city: city, district: district)
+            let draft = try ListingDraftInput(category: category, title: title, description: description,
+                                              city: city, price: price, publicLocation: place)
+            let snapshot = KutanaListingReviewSnapshot(input: draft, photos: photos)
             error = nil
+            guard let submission else {
+                #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
+                review = snapshot
+                #else
+                error = "Connecte-toi avec Apple pour publier."
+                #endif
+                return
+            }
+            posting = true
+            Task { @MainActor in
+                defer { posting = false }
+                do {
+                    try await submission.send(snapshot)
+                    posted = true
+                } catch KutanaCloudPublication.Rejection.iCloudUnavailable {
+                    error = "Connecte-toi à iCloud pour publier."
+                } catch {
+                    uncertain = true
+                }
+            }
         } catch {
             self.error = error.localizedDescription
         }
