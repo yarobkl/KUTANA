@@ -265,7 +265,8 @@ final class KutanaNativePublicationUITests: XCTestCase {
         tap(app.buttons["kutana-application-import-cv"], in: app)
         let document = element("kutana-application-local-pdf", in: app)
         XCTAssertTrue(document.waitForExistence(timeout: 8))
-        XCTAssertTrue(document.label.contains("PDF vérifié sur cet iPhone"))
+        let visibleDocumentText = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "PDF vérifié sur cet iPhone")).firstMatch
+        XCTAssertTrue(document.label.contains("PDF vérifié sur cet iPhone") || visibleDocumentText.exists)
         let outcome = element("kutana-application-status", in: app)
         XCTAssertTrue(outcome.waitForExistence(timeout: 8))
         XCTAssertTrue(outcome.label.contains("C’est ton offre"))

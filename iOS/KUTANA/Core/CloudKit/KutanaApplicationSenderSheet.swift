@@ -65,8 +65,11 @@ struct KutanaApplicationSenderSheet: View {
                     if let localPDF {
                         // Only show the measured page count; not a filename or PDF
                         // content in the app switcher or screen capture.
-                        Label("\(localPDF.pageCount) \(localPDF.pageCount == 1 ? "page" : "pages") · PDF vérifié sur cet iPhone", systemImage: "doc.text")
+                        let status = "\(localPDF.pageCount) \(localPDF.pageCount == 1 ? "page" : "pages") · PDF vérifié sur cet iPhone"
+                        Label(status, systemImage: "doc.text")
                             .privacySensitive()
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(status)
                             .accessibilityIdentifier("kutana-application-local-pdf")
                     }
 
