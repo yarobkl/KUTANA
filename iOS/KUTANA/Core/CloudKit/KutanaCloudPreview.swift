@@ -557,7 +557,13 @@ struct KutanaCloudPreview: View {
     }
 
     private func myPublications(profile: String?) -> some View {
-        let fixture: KutanaMyPublications.Fixture? = myPublicationsTest ? { myPublicationsFixture() } : nil
+        let fixture: KutanaMyPublications.Fixture?
+        if myPublicationsTest {
+            let records = myPublicationsFixture()
+            fixture = .init(jobs: records.jobs, listings: records.listings)
+        } else {
+            fixture = nil
+        }
         return KutanaMyPublications(catalogue: catalogue,
                                     isCurrentSession: { profile != nil && myPublicationsProfile == profile },
                                     fixture: fixture,

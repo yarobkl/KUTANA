@@ -3,7 +3,10 @@ import CloudKit
 import SwiftUI
 
 struct KutanaMyPublications: View {
-    typealias Fixture = @MainActor () -> (jobs: [JobRecord], listings: [ListingRecord])
+    struct Fixture {
+        let jobs: [JobRecord]
+        let listings: [ListingRecord]
+    }
     let catalogue: KutanaCloudCatalogue?
     let isCurrentSession: @MainActor () -> Bool
     let fixture: Fixture?
@@ -123,10 +126,9 @@ struct KutanaMyPublications: View {
         defer { loading = false }
 
         if let fixture {
-            let sample = fixture()
             owner = CKRecord.ID(recordName: "synthetic-publication-owner")
-            jobs = sample.jobs
-            listings = sample.listings
+            jobs = fixture.jobs
+            listings = fixture.listings
             loaded = true
             return
         }
