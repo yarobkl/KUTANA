@@ -224,6 +224,32 @@ struct KutanaCloudPreview: View {
         }
     }
 
+    private var jobContractFilter: some View {
+        let options: [String] = ["CDI", "CDD", "Stage", "Alternance"] + jobs.map { $0.contract_type }
+        return filterMenu("Type de contrat", selection: $contract, values: options)
+    }
+
+    #if KUTANA_NATIVE_CANDIDATE
+    private var jobPublicationSheet: KutanaJobPublisherSheet {
+        guard publishingTest else {
+            return KutanaJobPublisherSheet(auth: publicationAuth, refresh: { await loadJobs() })
+        }
+        let delayed = ProcessInfo.processInfo.arguments.contains("-kutanaPublicationDelayed")
+        return KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
+            try verifyJobFixture(review)
+            if delayed { throw KutanaCloudPublication.Rejection.unexpectedSavedRecord }
+        }, check: { _ in delayed ? .published : .unresolved })
+    }
+
+    private func verifyJobFixture(_ review: KutanaCloudPublication.Review) throws {
+        guard case .job(let input) = review.draft, input.p_city == "Brazzaville",
+              input.p_description.contains("Moungali"),
+              input.p_description.contains("une semaine sur deux") else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+    #endif
+
     private var jobsTab: some View {
         NavigationStack(path: $jobPath) {
             List {
@@ -273,7 +299,7 @@ struct KutanaCloudPreview: View {
             .searchable(text: $jobSearch, prompt: "Métier, entreprise ou ville")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    filterMenu("Type de contrat", selection: $contract, values: ["CDI", "CDD", "Stage", "Alternance"] + jobs.map(\.contract_type))
+                    jobContractFilter
                 }
                 #if KUTANA_NATIVE_CANDIDATE
                 ToolbarItem(placement: .topBarTrailing) {
@@ -285,21 +311,7 @@ struct KutanaCloudPreview: View {
                 #endif
             }
             #if KUTANA_NATIVE_CANDIDATE
-            .sheet(item: $jobPublisher) { _ in
-                if publishingTest {
-                    let delayed = ProcessInfo.processInfo.arguments.contains("-kutanaPublicationDelayed")
-                    KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
-                        guard case .job(let input) = review.draft, input.p_city == "Brazzaville",
-                              input.p_description.contains("Moungali"),
-                              input.p_description.contains("une semaine sur deux") else {
-                            throw CocoaError(.fileWriteUnknown)
-                        }
-                        if delayed { throw KutanaCloudPublication.Rejection.unexpectedSavedRecord }
-                    }, check: { _ in delayed ? .published : .unresolved })
-                } else {
-                    KutanaJobPublisherSheet(auth: publicationAuth, refresh: { await loadJobs() })
-                }
-            }
+            .sheet(item: $jobPublisher) { _ in jobPublicationSheet }
             #endif
             .refreshable { await loadJobs() }
             .task(id: [jobSearch, contract ?? ""]) {
