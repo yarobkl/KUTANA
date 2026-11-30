@@ -15,6 +15,7 @@ struct KutanaCloudPreview: View {
     @State private var jobSearch = ""
     @State private var marketSearch = ""
     @State private var showListingComposer = false
+    @State private var fixtureSignedIn = false
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -114,6 +115,22 @@ struct KutanaCloudPreview: View {
         #endif
     }
 
+    private var publicationAuthorized: Bool {
+        if publishingTest {
+            return !ProcessInfo.processInfo.arguments.contains("-kutanaPublicationGuest") || fixtureSignedIn
+        }
+        return appleSession.state == .signedIn && appleSession.profileKey != nil
+    }
+
+    private var publicationAuth: KutanaPublicationAuth {
+        if publishingTest {
+            return KutanaPublicationAuth(ready: { publicationAuthorized }, complete: { _ in }, simulateLogin: {
+                fixtureSignedIn = true
+            })
+        }
+        return KutanaPublicationAuth(ready: { publicationAuthorized }, complete: appleSession.consume)
+    }
+
     private var listingPublication: KutanaListingSubmission? {
         if publishingTest {
             return KutanaListingSubmission(isTest: true) { snapshot in
@@ -123,11 +140,16 @@ struct KutanaCloudPreview: View {
                 }
             }
         }
-        guard appleSession.state == .signedIn, let profileKey = appleSession.profileKey else { return nil }
         #if KUTANA_NATIVE_CANDIDATE
-        return makeListingSubmission(profileKey: profileKey, isTest: false)
+        return KutanaListingSubmission(isTest: false) { draft in
+            guard publicationAuthorized, let key = appleSession.profileKey else {
+                throw KutanaCloudPublication.Rejection.notConfirmed
+            }
+            try await makeListingSubmission(profileKey: key, isTest: false).send(draft)
+        }
         #elseif KUTANA_CLOUD_QA && !targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-kutanaDevelopmentPublication") {
+        if ProcessInfo.processInfo.arguments.contains("-kutanaDevelopmentPublication"),
+           appleSession.state == .signedIn, let profileKey = appleSession.profileKey {
             return makeListingSubmission(profileKey: profileKey, isTest: true)
         }
         #endif
@@ -174,11 +196,11 @@ struct KutanaCloudPreview: View {
         }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
-                shareInbox.clear(); threads.clearDisplay(); privateSheet = nil; jobPublisher = nil
+                shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
-            threads.clearDisplay(); shareInbox.clear(); privateSheet = nil; jobPublisher = nil
+            threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
             Button("Fermer", role: .cancel) { privateError = nil }
@@ -243,24 +265,16 @@ struct KutanaCloudPreview: View {
                 #if KUTANA_NATIVE_CANDIDATE
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        if publishingTest {
-                            jobPublisher = .init(id: "simulator-test")
-                            return
-                        }
-                        guard appleSession.state == .signedIn, let key = appleSession.profileKey else {
-                            tab = .account
-                            return
-                        }
-                        jobPublisher = .init(id: key)
+                        jobPublisher = .init(id: UUID().uuidString)
                     } label: { Label("Publier une offre", systemImage: "plus") }
                         .accessibilityIdentifier("kutana-open-job-publisher")
                 }
                 #endif
             }
             #if KUTANA_NATIVE_CANDIDATE
-            .sheet(item: $jobPublisher) { request in
+            .sheet(item: $jobPublisher) { _ in
                 if publishingTest {
-                    KutanaJobPublisherSheet(isCurrentSession: { true }, refresh: {}, send: { review in
+                    KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review in
                         guard case .job(let input) = review.draft, input.p_city == "Brazzaville",
                               input.p_description.contains("Moungali"),
                               input.p_description.contains("une semaine sur deux") else {
@@ -268,7 +282,7 @@ struct KutanaCloudPreview: View {
                         }
                     })
                 } else {
-                    KutanaJobPublisherSheet(isCurrentSession: { signedIn(as: request.id) }, refresh: { await loadJobs() })
+                    KutanaJobPublisherSheet(auth: publicationAuth, refresh: { await loadJobs() })
                 }
             }
             #endif
@@ -342,7 +356,13 @@ struct KutanaCloudPreview: View {
                         .accessibilityIdentifier("kutana-create-listing")
                 }
             }
-            .sheet(isPresented: $showListingComposer) { KutanaListingComposer(submission: listingPublication) }
+            .sheet(isPresented: $showListingComposer) {
+                #if KUTANA_NATIVE_CANDIDATE
+                KutanaListingComposer(submission: listingPublication, auth: publicationAuth)
+                #else
+                KutanaListingComposer(submission: listingPublication)
+                #endif
+            }
             .refreshable { await loadListings() }
             .task(id: [marketSearch, category ?? ""]) {
                 if catalogue == nil {

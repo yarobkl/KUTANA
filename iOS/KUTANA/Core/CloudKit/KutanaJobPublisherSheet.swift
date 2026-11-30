@@ -3,15 +3,15 @@ import CloudKit
 import SwiftUI
 
 struct KutanaJobPublisherSheet: View {
-    let isCurrentSession: @MainActor () -> Bool
+    let auth: KutanaPublicationAuth
     let refresh: @MainActor () async -> Void
     let send: @MainActor (KutanaCloudPublication.Review) async throws -> Void
-    init(isCurrentSession: @escaping @MainActor () -> Bool, refresh: @escaping @MainActor () async -> Void,
+    init(auth: KutanaPublicationAuth, refresh: @escaping @MainActor () async -> Void,
          send: @escaping @MainActor (KutanaCloudPublication.Review) async throws -> Void = { review in
         let container = CKContainer(identifier: KutanaCloudCatalogue.identifier)
         try await KutanaCloudPublication.live(container: container).publish(review, confirmed: true)
     }) {
-        self.isCurrentSession = isCurrentSession
+        self.auth = auth
         self.refresh = refresh
         self.send = send
     }
@@ -25,6 +25,7 @@ struct KutanaJobPublisherSheet: View {
     @State private var contract = "CDD"
     @State private var details = ""
     @State private var errorText: String?
+    @State private var askingLogin = false
     @State private var status = Status.editing
     private enum Status: Equatable { case editing, sending, published, uncertain }
 
@@ -57,9 +58,13 @@ struct KutanaJobPublisherSheet: View {
                     case .uncertain:
                         Text("Publication non confirmée. Regarde dans Emploi avant de réessayer.")
                     }
+                    if askingLogin && !auth.ready() {
+                        auth.controls { askingLogin = false }
+                    }
                     if let errorText { Text(errorText).foregroundStyle(.secondary) }
                 } footer: {
-                    Text("Les informations saisies seront publiques. N’ajoute pas de données personnelles.")
+                    Text(auth.ready() ? "Les informations saisies seront publiques. N’ajoute pas de données personnelles."
+                         : "Prépare ton brouillon librement. La connexion Apple est nécessaire seulement pour publier.")
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -76,17 +81,19 @@ struct KutanaJobPublisherSheet: View {
     }
 
     @MainActor private func publish() {
-        guard status == .editing, isCurrentSession() else { return }
+        guard status == .editing else { return }
         do {
             let place = PublicationPlace(country: KutanaPublicationLocation.name(for: country), city: city, district: district)
             let draft = try JobDraftInput(title: title, company: company, city: city, contract: contract,
                                           description: details, publicLocation: place, workRhythm: rhythm)
             errorText = nil
+            guard auth.ready() else { askingLogin = true; return }
+            askingLogin = false
             status = .sending
             Task { @MainActor in
                 do {
                     try await send(.init(.job(draft)))
-                    guard isCurrentSession() else { dismiss(); return }
+                    guard auth.ready() else { dismiss(); return }
                     status = .published
                     await refresh()
                 } catch KutanaCloudPublication.Rejection.iCloudUnavailable {

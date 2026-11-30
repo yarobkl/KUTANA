@@ -1,5 +1,6 @@
 #if DEBUG || KUTANA_NATIVE_CANDIDATE
 import SwiftUI
+import AuthenticationServices
 
 struct KutanaPublicationLocation: View {
     @Binding var country: String
@@ -77,6 +78,25 @@ struct KutanaPublicationLocation: View {
         }
 
         private func select(_ name: String) { city = name; dismiss() }
+    }
+}
+/// The authorization button lives in the form, not in a competing sheet.
+@MainActor
+struct KutanaPublicationAuth {
+    let ready: () -> Bool
+    let complete: (Result<ASAuthorization, any Error>) -> Void
+    var simulateLogin: (() -> Void)? = nil
+
+    @ViewBuilder func controls(cancel: @escaping () -> Void) -> some View {
+        if let simulateLogin {
+            Button("Continuer avec Apple (test)", action: simulateLogin)
+                .accessibilityIdentifier("kutana-guest-login-fixture")
+        } else {
+            SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: complete)
+                .frame(height: 44)
+        }
+        Button("Continuer le brouillon", action: cancel)
+            .accessibilityIdentifier("kutana-cancel-publication-login")
     }
 }
 #endif

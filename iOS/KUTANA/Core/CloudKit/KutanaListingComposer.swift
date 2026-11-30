@@ -12,6 +12,7 @@ struct KutanaListingComposer: View {
     @State private var city = ""
     @State private var country = ""
     @State private var district = ""
+    @State private var askingLogin = false
     @State private var posting = false
     @State private var posted = false
     @State private var uncertain = false
@@ -22,7 +23,10 @@ struct KutanaListingComposer: View {
     @State private var error: String?
     @State private var review: KutanaListingReviewSnapshot?
     let submission: KutanaListingSubmission?
-    init(submission: KutanaListingSubmission? = nil) { self.submission = submission }
+    let auth: KutanaPublicationAuth?
+    init(submission: KutanaListingSubmission? = nil, auth: KutanaPublicationAuth? = nil) {
+        self.submission = submission; self.auth = auth
+    }
 
     var body: some View {
         NavigationStack {
@@ -104,8 +108,13 @@ struct KutanaListingComposer: View {
                             .disabled(processing)
                             .accessibilityIdentifier("kutana-review-listing")
                     }
+                    if let auth, askingLogin && !auth.ready() {
+                        auth.controls { askingLogin = false }
+                    }
                 } footer: {
-                    Text("Les informations et les photos de ton annonce seront publiques.")
+                    Text(auth?.ready() == false
+                         ? "Prépare ton brouillon librement. La connexion Apple est nécessaire seulement pour publier."
+                         : "Les informations et les photos de ton annonce seront publiques.")
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -171,6 +180,8 @@ struct KutanaListingComposer: View {
                                               city: city, price: price, publicLocation: place)
             let snapshot = KutanaListingReviewSnapshot(input: draft, photos: photos)
             error = nil
+            if let auth, !auth.ready() { askingLogin = true; return }
+            askingLogin = false
             guard let submission else {
                 #if KUTANA_CLOUD_QA && targetEnvironment(simulator)
                 review = snapshot

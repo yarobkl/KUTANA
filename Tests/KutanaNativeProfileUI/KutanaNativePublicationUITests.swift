@@ -1,10 +1,10 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : [])
+        app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
         app.launch()
         return app
     }
@@ -64,7 +64,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
     }
 
     func testListingWritingKeepsDraftAndPublishesFromSameScreen() {
-        let app = launch(market: true)
+        let app = launch(market: true, guest: true)
         tap(element("kutana-create-listing", in: app), in: app)
         XCTAssertTrue(app.navigationBars["Déposer une annonce"].waitForExistence(timeout: 8))
         selectLocation(in: app, changeCountry: false)
@@ -77,7 +77,14 @@ final class KutanaNativePublicationUITests: XCTestCase {
         let title = app.textFields["kutana-listing-title"]
         for _ in 0..<4 where !title.isHittable { app.swipeDown() }
         XCTAssertEqual(title.value as? String, "Radio")
-        tap(app.buttons["kutana-review-listing"], in: app, scroll: true)
+        let button = app.buttons["kutana-review-listing"]
+        tap(button, in: app, scroll: true)
+        tap(app.buttons["kutana-cancel-publication-login"], in: app, scroll: true)
+        XCTAssertTrue(app.navigationBars["Déposer une annonce"].exists)
+        tap(button, in: app, scroll: true)
+        tap(app.buttons["kutana-guest-login-fixture"], in: app, scroll: true)
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
+        tap(button, in: app, scroll: true)
         XCTAssertTrue(element("kutana-listing-published", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(app.navigationBars["Aperçu"].exists)
         tap(app.buttons["Retour aux annonces"].firstMatch, in: app)

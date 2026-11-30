@@ -163,11 +163,11 @@ private struct KutanaMarketOpening: View {
             try await Task.sleep(for: .milliseconds(240))
             withAnimation(.easeInOut(duration: 0.82)) { word = 1 }
             try await Task.sleep(for: .milliseconds(150))
-            withAnimation(.linear(duration: 2.9)) { line = 1 }
+            withAnimation(.linear(duration: 2.10)) { line = 1 }
             try await Task.sleep(for: .milliseconds(650))
             withAnimation(.easeOut(duration: 0.25)) { taglineOpacity = 1 }
             // Keep the full two-line message and a measured reading window.
-            try await Task.sleep(for: .milliseconds(2280))
+            try await Task.sleep(for: .milliseconds(1480))
             withAnimation(.easeInOut(duration: 0.5)) { lead = 1 }
             withAnimation(.easeOut(duration: 0.25)) { lineOpacity = 0 }
             try await Task.sleep(for: .milliseconds(125))
