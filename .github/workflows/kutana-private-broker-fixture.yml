@@ -1,0 +1,17 @@
+name: KUTANA private broker (loopback fixture only)
+on:
+  push:
+    branches: [fix/kutana-private-broker-dev-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise actual loopback HTTP with fake Apple/CloudKit/APNs only
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s staging/kutana_broker -v
