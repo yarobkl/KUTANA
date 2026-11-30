@@ -16,6 +16,9 @@ targets:
       properties:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            "127.0.0.1":
+              NSExceptionAllowsInsecureHTTPLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.fixture.uitest
@@ -26,11 +29,23 @@ targets:
     sources: [UITests, App/FixtureClient.swift, App/FixtureConfiguration.swift]
     dependencies:
       - target: KutanaDirectFixture
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.yaroconsulting.kutana.fixture.uitest.runner
+    info:
+      path: FixtureTestsInfo.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            "127.0.0.1":
+              NSExceptionAllowsInsecureHTTPLoads: true
 schemes:
   KutanaDirectFixture:
     build:
       targets:
-        KutanaDirectFixture: all
+        KutanaDirectFixture: [test]
+        KutanaDirectFixtureUITests: [test]
     test:
       config: Debug
       targets: [KutanaDirectFixtureUITests]
