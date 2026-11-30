@@ -192,6 +192,34 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertEqual(title.value as? String, "TEST")
     }
 
+    func testSavedListingShowsCatalogueCardAndOpensItsFullDetail() {
+        let app = launch(market: true)
+        let id = "00000000-0000-4000-8000-00000000000B"
+        let quick = app.buttons["kutana-quick-favorite-\(id)"]
+        let saveLabel = "Enregistrer Réfrigérateur 250 L d’occasion en favori"
+        let removeLabel = "Retirer Réfrigérateur 250 L d’occasion des favoris"
+        bringIntoView(quick, in: app)
+        XCTAssertTrue(quick.waitForExistence(timeout: 8))
+        if quick.label == removeLabel { quick.tap() }
+        XCTAssertEqual(quick.label, saveLabel)
+        quick.tap()
+        XCTAssertEqual(quick.label, removeLabel)
+        tap(app.tabBars.buttons["Favoris"].firstMatch, in: app)
+        let card = app.buttons["kutana-favorite-item-\(id)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.label.contains("Réfrigérateur 250 L d’occasion"))
+        XCTAssertTrue(card.label.contains("FCFA"))
+        XCTAssertTrue(card.label.contains("Brazzaville"))
+        XCTAssertTrue(card.label.contains("Électroménager"))
+        tap(card, in: app)
+        XCTAssertTrue(app.navigationBars["Détails"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Réfrigérateur 250 L d’occasion"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Mise en marche possible")).firstMatch.exists)
+        let favorite = app.buttons["kutana-save-favorite"]
+        XCTAssertEqual(favorite.label, "Favori enregistré")
+        favorite.tap()
+    }
+
     func testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory() {
         let app = launch(market: true)
         let strip = element("kutana-market-category-strip", in: app)
