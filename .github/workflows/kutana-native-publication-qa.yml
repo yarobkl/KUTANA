@@ -1,7 +1,7 @@
 name: KUTANA native publication QA
 on:
   push:
-    branches: [fix/kutana-job-posting-20261130, fix/kutana-publication-confirmation-20261130]
+    branches: [fix/kutana-job-posting-20261130, fix/kutana-publication-confirmation-20261130, fix/kutana-native-messaging-20261130]
   workflow_dispatch:
 permissions:
   contents: read

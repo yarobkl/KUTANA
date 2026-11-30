@@ -38,16 +38,35 @@ final class KutanaNativeThreadStore: ObservableObject {
     @Published private(set) var threads: [Thread] = []
     private let keychain = SecureTokenStore()
     private var storageKey: String?
+    // Uncertain sends retain the same reviewed UUID across a sheet close within
+    // this session. Nothing in this dictionary is written to Keychain.
+    private var pendingWrites: [UUID: KutanaPrivateConversationWrite.Review] = [:]
 
     func load(profileKey: String, account: CKRecord.ID) {
         let scope = Data(("kutana.thread.v1:" + profileKey + ":" + account.recordName).utf8)
         let key = "kutana.threads." + SHA256.hash(data: scope).map { String(format: "%02x", $0) }.joined()
         guard key != storageKey else { return }
         storageKey = key
+        pendingWrites = [:]
         threads = keychain.load(account: key).flatMap { try? JSONDecoder().decode([Thread].self, from: $0) } ?? []
     }
 
-    func clearDisplay() { storageKey = nil; threads = [] }
+    func clearDisplay() { storageKey = nil; threads = []; pendingWrites = [:] }
+
+    func pendingWrite(threadID: UUID) -> KutanaPrivateConversationWrite.Review? {
+        pendingWrites[threadID]
+    }
+
+    func keepPendingWrite(_ review: KutanaPrivateConversationWrite.Review?, threadID: UUID) {
+        guard storageKey != nil, threads.contains(where: { $0.id == threadID }) else { return }
+        pendingWrites[threadID] = review
+    }
+
+    func canAttach(_ incoming: KutanaPrivateConversationView.IncomingPointer, from peer: CKRecord.ID) -> Bool {
+        guard storageKey != nil else { return false }
+        let existing = threads.first(where: { $0.peer.id == peer })
+        return existing?.incoming == nil || existing?.incoming == incoming
+    }
 
     func open(peer: CKRecord.ID) -> UUID? {
         guard storageKey != nil else { return nil }
@@ -62,8 +81,8 @@ final class KutanaNativeThreadStore: ObservableObject {
     /// Each account/peer has one local private thread. A different incoming
     /// root is never silently used to replace an already paired conversation.
     func attach(_ incoming: KutanaPrivateConversationView.IncomingPointer, from peer: CKRecord.ID) -> UUID? {
-        guard let id = open(peer: peer), let index = threads.firstIndex(where: { $0.id == id }),
-              threads[index].incoming == nil || threads[index].incoming == incoming else { return nil }
+        guard canAttach(incoming, from: peer), let id = open(peer: peer),
+              let index = threads.firstIndex(where: { $0.id == id }) else { return nil }
         var copy = threads
         copy[index].incomingRoot = Reference(incoming.rootID)
         copy[index].incomingShare = Reference(incoming.shareID)

@@ -16,13 +16,16 @@ actor KutanaPrivateConversationRead {
 
     private let accountStatus: () async throws -> CKAccountStatus
     private let currentUser: () async throws -> CKRecord.ID
+    private let syntheticSystemCreator: (CKRecord) -> CKRecord.ID?
     private let verifiedRead: (KutanaPrivateMessage.Stream, Direction) async throws -> [CKRecord]
 
     init(accountStatus: @escaping () async throws -> CKAccountStatus,
          currentUser: @escaping () async throws -> CKRecord.ID,
+         syntheticSystemCreator: @escaping (CKRecord) -> CKRecord.ID? = { _ in nil },
          verifiedRead: @escaping (KutanaPrivateMessage.Stream, Direction) async throws -> [CKRecord]) {
         self.accountStatus = accountStatus
         self.currentUser = currentUser
+        self.syntheticSystemCreator = syntheticSystemCreator
         self.verifiedRead = verifiedRead
     }
 
@@ -59,7 +62,11 @@ actor KutanaPrivateConversationRead {
         let records = try await verifiedRead(stream, direction)
         try Task.checkCancellation()
         guard try await currentUser() == expectedAccount else { throw Rejection.wrongAccount }
-        return records.compactMap { Self.decode($0, for: stream, isMine: direction == .outgoing) }
+        // The live factory never supplies a stand-in. Real records must pass
+        // the immutable CloudKit creator check in decode(_:for:isMine:).
+        return records.compactMap {
+            Self.decode($0, for: stream, isMine: direction == .outgoing, syntheticCreator: syntheticSystemCreator($0))
+        }
             .sorted { $0.sentAt == $1.sentAt ? $0.id.uuidString < $1.id.uuidString : $0.sentAt < $1.sentAt }
     }
 

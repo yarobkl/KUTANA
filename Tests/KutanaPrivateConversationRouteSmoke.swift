@@ -97,7 +97,161 @@ struct KutanaPrivateConversationRouteSmoke {
             _ = try await pair.send(immutable, using: noWrites, confirmed: false)
             fatalError("No confirmation was required")
         } catch KutanaPrivateMessage.Rejection.notConfirmed {}
+        try await verifyRoundTrip(sender: sender, recipient: recipient, stranger: stranger,
+                                  outgoingA: incoming, outgoingB: outgoing, earlier: earlier, later: later)
         print("KUTANA private message-route contracts passed.")
+    }
+
+    /// Two signed-in identities simulated in memory. Production pair, consent,
+    /// read, decode and write paths run unchanged apart from injected storage
+    /// and the server creator metadata that CKRecord cannot set locally.
+    private static func verifyRoundTrip(
+        sender: CKRecord.ID, recipient: CKRecord.ID, stranger: CKRecord.ID,
+        outgoingA: KutanaPrivateMessage.Stream, outgoingB: KutanaPrivateMessage.Stream,
+        earlier: Date, later: Date
+    ) async throws {
+        func accepted(_ outgoing: KutanaPrivateMessage.Stream,
+                      by account: CKRecord.ID) throws -> KutanaPrivateMessage.Stream {
+            let facts = KutanaPrivateConversationRoute.InvitationFacts(
+                containerIdentifier: KutanaCloudCatalogue.identifier,
+                rootID: outgoing.rootID,
+                shareID: .init(recordName: "synthetic-accepted-share", zoneID: outgoing.rootID.zoneID),
+                ownerID: outgoing.senderID, isPrivateParticipant: true, isReadOnly: true,
+                isPending: false, isAccepted: true, publicAccessIsDisabled: true)
+            return try facts.stream(containerIdentifier: KutanaCloudCatalogue.identifier,
+                                    recipientID: account, expectedSender: outgoing.senderID)
+        }
+
+        let pairA = try KutanaConversationPair(outgoing: outgoingA, incoming: accepted(outgoingB, by: sender),
+                                               expectedAccount: sender, expectedPeer: recipient)
+        let pairB = try KutanaConversationPair(outgoing: outgoingB, incoming: accepted(outgoingA, by: recipient),
+                                               expectedAccount: recipient, expectedPeer: sender)
+        let ledger = SyntheticMailbox(accepted: [outgoingA, outgoingB])
+        let first = try pairA.review(text: "Bonjour, est-ce disponible ?", sentAt: earlier)
+        let reply = try pairB.review(text: "Oui, toujours disponible.", sentAt: later)
+        let forgedID = UUID()
+
+        func reader(_ account: CKRecord.ID) -> KutanaPrivateConversationRead {
+            KutanaPrivateConversationRead(accountStatus: { .available }, currentUser: { account },
+                syntheticSystemCreator: { record in
+                    // Fixed, out-of-band system metadata for the fixture only;
+                    // a writable body/ownerID is never trusted.
+                    if record.recordID.recordName == forgedID.uuidString.lowercased() { return stranger }
+                    if record.recordID.zoneID == outgoingA.rootID.zoneID { return sender }
+                    if record.recordID.zoneID == outgoingB.rootID.zoneID { return recipient }
+                    return nil
+                },
+                verifiedRead: { stream, direction in try await ledger.read(stream, direction: direction, as: account) })
+        }
+
+        func writer(_ account: CKRecord.ID) -> KutanaPrivateConversationWrite {
+            KutanaPrivateConversationWrite(accountStatus: { .available }, currentUser: { account },
+                verifiedWrite: { record, stream in try await ledger.write(record, stream: stream, as: account) })
+        }
+
+        let firstReader = await ledger.count
+        precondition(firstReader == 0)
+        do {
+            _ = try await pairA.send(first, using: writer(sender), confirmed: false)
+            fatalError("Preparing and pairing shares may not send a message")
+        } catch KutanaPrivateMessage.Rejection.notConfirmed {}
+        do {
+            _ = try await pairA.send(first, using: writer(stranger), confirmed: true)
+            fatalError("Third account may not write the sender’s stream")
+        } catch KutanaPrivateMessage.Rejection.wrongParticipant {}
+        let afterRefusals = await ledger.count
+        precondition(afterRefusals == 0)
+
+        // Simulate CloudKit storing the exact record but losing the response.
+        // No success is returned to the sender until an authoritative receipt.
+        await ledger.withholdReceipt(for: first.draft.id)
+        do {
+            _ = try await pairA.send(first, using: writer(sender), confirmed: true)
+            fatalError("An absent write acknowledgement may not count as a confirmed send")
+        } catch SyntheticMailbox.Failure.receiptUnconfirmed {}
+
+        let observedAtRecipient = try await pairB.recent(using: reader(recipient)) { recipient }
+        precondition(observedAtRecipient.map { $0.message.id } == [first.draft.id])
+        precondition(observedAtRecipient.first?.message.text == first.draft.text)
+        precondition(observedAtRecipient.first?.isMine == false)
+
+        // Rechecking or retrying the same immutable draft/UUID cannot create a
+        // second stored row. The real live writer remains creator-only.
+        let retried = try await pairA.send(first, using: writer(sender), confirmed: true)
+        precondition(retried == first.draft.id)
+        let afterRetry = await ledger.count
+        precondition(afterRetry == 1)
+
+        let confirmedReply = try await pairB.send(reply, using: writer(recipient), confirmed: true)
+        precondition(confirmedReply == reply.draft.id)
+        let forged = try KutanaPrivateMessage.makeRecord(.init(text: "Créateur invalide", id: forgedID),
+                                                         stream: outgoingB, at: later)
+        await ledger.seedMalformedRecord(forged)
+
+        // Reopen using the original root pointers (no new share, no real iCloud).
+        let reopenedA = try KutanaConversationPair(outgoing: outgoingA, incoming: accepted(outgoingB, by: sender),
+                                                   expectedAccount: sender, expectedPeer: recipient)
+        let reopenedB = try KutanaConversationPair(outgoing: outgoingB, incoming: accepted(outgoingA, by: recipient),
+                                                   expectedAccount: recipient, expectedPeer: sender)
+        let viewA = try await reopenedA.recent(using: reader(sender)) { sender }
+        let viewB = try await reopenedB.recent(using: reader(recipient)) { recipient }
+        precondition(viewA.map { $0.message.id } == [first.draft.id, reply.draft.id])
+        precondition(viewB.map { $0.message.id } == [first.draft.id, reply.draft.id])
+        precondition(viewA.map(\.isMine) == [true, false] && viewB.map(\.isMine) == [false, true])
+        precondition(viewA.last?.message.text == reply.draft.text)
+        do {
+            _ = try await reopenedA.recent(using: reader(stranger)) { stranger }
+            fatalError("A third account may not reopen a paired conversation")
+        } catch KutanaConversationPair.Rejection.wrongAccount {}
+    }
+
+    private actor SyntheticMailbox {
+        enum Failure: Error { case unauthorized, conflictingRetry, receiptUnconfirmed }
+        private let accepted: [KutanaPrivateMessage.Stream]
+        private var messages: [CKRecord.ID: CKRecord] = [:]
+        private var lostReceipt: UUID?
+        var count: Int { messages.count }
+
+        init(accepted: [KutanaPrivateMessage.Stream]) { self.accepted = accepted }
+
+        func withholdReceipt(for messageID: UUID) { lostReceipt = messageID }
+
+        func seedMalformedRecord(_ record: CKRecord) { messages[record.recordID] = record }
+
+        func read(_ stream: KutanaPrivateMessage.Stream,
+                  direction: KutanaPrivateConversationRead.Direction,
+                  as account: CKRecord.ID) throws -> [CKRecord] {
+            guard isAccepted(stream), account == (direction == .outgoing ? stream.senderID : stream.recipientID) else {
+                throw Failure.unauthorized
+            }
+            return messages.values.filter { $0.parent?.recordID == stream.rootID }
+        }
+
+        func write(_ record: CKRecord, stream: KutanaPrivateMessage.Stream,
+                   as account: CKRecord.ID) throws -> KutanaPrivateConversationWrite.Receipt {
+            guard isAccepted(stream), account == stream.senderID, record.parent?.recordID == stream.rootID else {
+                throw Failure.unauthorized
+            }
+            if let stored = messages[record.recordID] {
+                guard (stored["body"] as? String) == (record["body"] as? String),
+                      (stored["sentAt"] as? Date) == (record["sentAt"] as? Date) else {
+                    throw Failure.conflictingRetry
+                }
+            } else {
+                messages[record.recordID] = record
+            }
+            if let lostReceipt, record.recordID.recordName == lostReceipt.uuidString.lowercased() {
+                self.lostReceipt = nil
+                throw Failure.receiptUnconfirmed
+            }
+            return .init(id: record.recordID, creator: account)
+        }
+
+        private func isAccepted(_ stream: KutanaPrivateMessage.Stream) -> Bool {
+            accepted.contains {
+                $0.rootID == stream.rootID && $0.senderID == stream.senderID && $0.recipientID == stream.recipientID
+            }
+        }
     }
 
     private static func makeRoot(owner: String) -> CKRecord.ID {

@@ -42,7 +42,7 @@ struct KutanaCloudPreview: View {
     private struct NativePrivateSheet: Identifiable {
         enum Content {
             case application(JobRecord, String)
-            case chat(UUID, CKRecord.ID)
+            case chat(UUID, CKRecord.ID, KutanaConversationShortcut?)
             case invitation(KutanaNativeShareInbox.Invitation, CKRecord.ID, String)
         }
         let id = UUID()
@@ -237,12 +237,7 @@ struct KutanaCloudPreview: View {
         .task { if identity != nil { await appleSession.restore() } }
         #if KUTANA_NATIVE_CANDIDATE
         .sheet(item: $privateSheet) { privateSheetView($0) }
-        .task(id: appleSession.state) {
-            if let key = appleSession.profileKey,
-               let account = try? await KutanaPrivateConversationRoute().currentAccount(), signedIn(as: key) {
-                threads.load(profileKey: key, account: account)
-            }
-        }
+        .task(id: appleSession.profileKey) { await restorePrivateThreads() }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
                 shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
@@ -250,6 +245,7 @@ struct KutanaCloudPreview: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
+            Task { await restorePrivateThreads() }
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
             Button("Fermer", role: .cancel) { privateError = nil }
@@ -489,6 +485,7 @@ struct KutanaCloudPreview: View {
                         }
                         ForEach(threads.threads) { thread in
                             Button("Conversation privée") { Task { await openPrivateInbox(threadID: thread.id) } }
+                                .accessibilityIdentifier("kutana-private-thread-\(thread.id.uuidString)")
                         }
                         if shareInbox.invitations.isEmpty && threads.threads.isEmpty {
                             Text("Les invitations iCloud ouvertes depuis un lien apparaissent ici.").foregroundStyle(.secondary)
@@ -521,7 +518,12 @@ struct KutanaCloudPreview: View {
                 }
             }
             .navigationTitle("Compte")
-            .refreshable { await refreshIdentity() }
+            .refreshable {
+                await refreshIdentity()
+                #if KUTANA_NATIVE_CANDIDATE
+                await restorePrivateThreads()
+                #endif
+            }
         }
         .id(appleSession.state == .signedIn ? appleSession.profileKey : nil)
     }
@@ -876,10 +878,42 @@ struct KutanaCloudPreview: View {
                     privateError = "Cette conversation privée n’a pas pu être enregistrée."
                     return
                 }
-                privateSheet = .init(content: .chat(id, context.account))
+                privateSheet = .init(content: .chat(id, context.account, .listingAvailability))
             } catch {
                 guard !Task.isCancelled, signedIn(as: key) else { return }
                 sellerChecks[seller] = .unverified(sellerIssue(error))
+            }
+        }
+    }
+
+    @MainActor private func restorePrivateThreads() async {
+        guard catalogue != nil, let key = appleSession.profileKey, signedIn(as: key),
+              let account = try? await KutanaPrivateConversationRoute().currentAccount(),
+              !Task.isCancelled, signedIn(as: key) else { return }
+        threads.load(profileKey: key, account: account)
+    }
+
+    @MainActor private func openApplicationFollowUp(_ job: JobRecord) async {
+        guard catalogue != nil, let key = appleSession.profileKey, signedIn(as: key) else {
+            tab = .account
+            return
+        }
+        do {
+            let route = try await KutanaPrivateApplicationTransfer().confirmedFollowUp(jobID: job.id)
+            guard !Task.isCancelled, signedIn(as: key) else { return }
+            threads.load(profileKey: key, account: route.applicant)
+            guard let id = threads.open(peer: route.recruiter) else {
+                privateError = "Cette conversation privée n’a pas pu être enregistrée."
+                return
+            }
+            privateSheet = .init(content: .chat(id, route.applicant, .applicationFollowUp))
+        } catch KutanaPrivateApplicationTransfer.Rejection.noConfirmedFollowUp {
+            privateError = "La relance devient disponible quand le recruteur a ouvert ton partage privé. Aucun message n’a été envoyé."
+        } catch KutanaPrivateApplicationTransfer.Rejection.ownOffer {
+            privateError = "C’est ton offre. Aucune relance n’est possible."
+        } catch {
+            if !Task.isCancelled && signedIn(as: key) {
+                privateError = "Impossible de vérifier la candidature sur iCloud. Aucun message n’a été envoyé."
             }
         }
     }
@@ -892,9 +926,23 @@ struct KutanaCloudPreview: View {
         }
         threads.load(profileKey: key, account: account)
         if let invitation {
+            if !invitation.isApplication {
+                do {
+                    let facts = KutanaPrivateConversationRoute.InvitationFacts(metadata: invitation.metadata)
+                    let proposed = try facts.stream(containerIdentifier: KutanaCloudCatalogue.identifier, recipientID: account)
+                    let pointer = KutanaPrivateConversationView.IncomingPointer(rootID: proposed.rootID, shareID: facts.shareID)
+                    guard threads.canAttach(pointer, from: proposed.senderID) else {
+                        privateError = "Cette invitation ne correspond pas à la conversation déjà associée."
+                        return
+                    }
+                } catch {
+                    privateError = "Cette invitation privée ne correspond pas au compte iCloud connecté."
+                    return
+                }
+            }
             privateSheet = .init(content: .invitation(invitation, account, key))
         } else if let threadID, threads.threads.contains(where: { $0.id == threadID }) {
-            privateSheet = .init(content: .chat(threadID, account))
+            privateSheet = .init(content: .chat(threadID, account, nil))
         }
     }
 
@@ -910,13 +958,15 @@ struct KutanaCloudPreview: View {
                                         expectedProfileKey: key, useSyntheticPDF: fixture) { candidate in
                 fixture ? candidate == Self.applicationFixtureProfile : signedIn(as: candidate)
             }
-        case .chat(let id, let account):
+        case .chat(let id, let account, let shortcut):
             NavigationStack {
                 if let thread = threads.threads.first(where: { $0.id == id }) {
                     KutanaPrivateConversationView(account: account,
                         recipient: .init(id: thread.peer.id, displayName: "Contact vérifié"),
                         outgoingOperationID: id, incoming: thread.incoming,
                         hasExistingOutgoing: thread.outgoingPrepared,
+                        shortcut: shortcut, pendingWrite: threads.pendingWrite(threadID: id),
+                        onPendingWrite: { threads.keepPendingWrite($0, threadID: id) },
                         onOutgoingPrepared: { threads.prepared($0) })
                     .id(thread.id)
                 } else {
@@ -929,14 +979,15 @@ struct KutanaCloudPreview: View {
                     KutanaReceivedCVSheet(metadata: invite.metadata, stillSignedIn: { signedIn(as: key) })
                 } else {
                     KutanaPrivateInvitationReviewView(metadata: invite.metadata, account: account,
-                        existingRecipient: nil, containerIdentifier: KutanaCloudCatalogue.identifier) { pointer, peer in
+                        existingRecipient: nil, containerIdentifier: KutanaCloudCatalogue.identifier,
+                        canAccept: { pointer, peer in signedIn(as: key) && threads.canAttach(pointer, from: peer) }) { pointer, peer in
                         guard signedIn(as: key), let id = threads.attach(pointer, from: peer) else {
                             privateSheet = nil
                             privateError = "Cette invitation ne correspond pas à la conversation déjà associée."
                             return
                         }
                         shareInbox.remove(invite.id)
-                        privateSheet = .init(content: .chat(id, account))
+                        privateSheet = .init(content: .chat(id, account, nil))
                     }
                 }
             }
@@ -1000,13 +1051,19 @@ struct KutanaCloudPreview: View {
             if let nativeAction {
                 Section {
                     switch nativeAction {
-                    case .job:
+                    case .job(let job):
                         Button {
                             Task { await openPrivateContact(nativeAction) }
                         } label: {
                             Label("Postuler avec un CV", systemImage: "doc.badge.plus")
                         }
                         .accessibilityIdentifier("kutana-open-application")
+                        if appleSession.state == .signedIn {
+                            Button("Vérifier ma candidature", systemImage: "checkmark.shield") {
+                                Task { await openApplicationFollowUp(job) }
+                            }
+                            .accessibilityIdentifier("kutana-check-application-follow-up")
+                        }
                         if !publicationAuthorized && !applicationPDFUITest {
                             Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
                                 .font(.footnote).foregroundStyle(.secondary)

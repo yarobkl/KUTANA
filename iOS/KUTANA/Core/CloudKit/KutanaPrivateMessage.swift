@@ -1,6 +1,31 @@
 import CloudKit
 import Foundation
 
+/// A caller selects a shortcut only when it has verified the conversation's
+/// relationship to the actual listing or accepted private application.
+enum KutanaConversationShortcut: Sendable {
+    case listingAvailability
+    case applicationFollowUp
+
+    var title: String {
+        switch self {
+        case .listingAvailability: "Article disponible ?"
+        case .applicationFollowUp: "Relancer ma candidature"
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .listingAvailability:
+            "Bonjour, votre article est-il toujours disponible ? Merci !"
+        case .applicationFollowUp:
+            "Bonjour, je me permets de revenir vers vous au sujet de ma candidature. Avez-vous eu l’occasion de l’examiner ? Merci pour votre retour. Bonne journée !"
+        }
+    }
+
+    func apply(to draft: String) -> String { draft.isEmpty ? text : draft }
+}
+
 /// One message belongs to one explicitly shared outgoing stream. It is never
 /// stored on a listing, public user profile or public database.
 enum KutanaPrivateMessage {

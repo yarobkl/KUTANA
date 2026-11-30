@@ -6,7 +6,7 @@ import Foundation
 actor KutanaPrivateApplicationTransfer {
     enum Rejection: Error, Equatable {
         case notConfirmed, accountUnavailable, wrongAccount, recipientChanged
-        case invalidInvitation, invalidSavedRecord, invalidAccess, missingPDF, ownOffer
+        case invalidInvitation, invalidSavedRecord, invalidAccess, missingPDF, ownOffer, noConfirmedFollowUp
     }
 
     struct Review: Sendable {
@@ -131,6 +131,56 @@ actor KutanaPrivateApplicationTransfer {
         try await requireAccount(invitation.applicant)
         try Task.checkCancellation()
         return url
+    }
+
+    struct FollowUpRoute: Sendable {
+        let applicant: CKRecord.ID
+        let recruiter: CKRecord.ID
+    }
+
+    /// An invitation link being prepared/shared is not confirmation of a
+    /// candidacy. Check the actual named, accepted ACL without reading any CV.
+    func confirmedFollowUp(jobID: UUID) async throws -> FollowUpRoute {
+        let applicant = try await currentAccount()
+        let recruiter = try await catalogue.verifiedContactRecipient(id: jobID, subject: .job)
+        try await requireAccount(applicant)
+        try Self.validateAccountAndRecipient(applicant: applicant, recruiter: recruiter)
+        let database = container.privateCloudDatabase
+        let prefix = KutanaPrivateCloud.Kind.applicationCV.privateZonePrefix + "-"
+        let zones = try await database.allRecordZones()
+        let roots: [CKRecord.ID] = zones.compactMap { zone in
+            let name = zone.zoneID.zoneName
+            guard name.hasPrefix(prefix), let id = UUID(uuidString: String(name.dropFirst(prefix.count))),
+                  name == prefix + id.uuidString.lowercased() else { return nil }
+            return .init(recordName: id.uuidString.lowercased(), zoneID: zone.zoneID)
+        }
+        for start in stride(from: 0, to: roots.count, by: 40) {
+            try await requireAccount(applicant)
+            try Task.checkCancellation()
+            let batch = Array(roots[start..<min(start + 40, roots.count)])
+            let metadata = try await database.records(for: batch, desiredKeys: [Field.jobID])
+            for id in batch {
+                guard let result = metadata[id] else { throw Rejection.invalidAccess }
+                let root: CKRecord
+                do { root = try result.get() }
+                catch let error as CKError where error.code == .unknownItem { continue } // Unfinished private zone.
+                guard root.recordID == id, root.recordType == KutanaPrivateCloud.Kind.applicationCV.rawValue,
+                      root.creatorUserRecordID == applicant,
+                      root[Field.jobID] as? String == jobID.uuidString.lowercased(),
+                      let shareID = root.share?.recordID, shareID.zoneID == id.zoneID,
+                      let share = try await database.record(for: shareID) as? CKShare,
+                      share.recordID == shareID else { continue }
+                do { try Self.verifyShare(share, applicant: applicant, recruiter: recruiter, acceptedOnly: true) }
+                catch Rejection.invalidAccess { continue }
+                guard try await catalogue.verifiedContactRecipient(id: jobID, subject: .job) == recruiter else {
+                    throw Rejection.recipientChanged
+                }
+                try await requireAccount(applicant)
+                return .init(applicant: applicant, recruiter: recruiter)
+            }
+        }
+        try await requireAccount(applicant)
+        throw Rejection.noConfirmedFollowUp
     }
 
     /// Call only with CloudKit's inbound metadata (not a URL from a public listing).

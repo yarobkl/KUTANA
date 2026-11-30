@@ -24,6 +24,8 @@ struct KutanaPrivateConversationView: View {
     let containerIdentifier: String
     let hasExistingOutgoing: Bool
     let onOutgoingPrepared: (UUID) -> Void
+    let shortcut: KutanaConversationShortcut?
+    let onPendingWrite: (KutanaPrivateConversationWrite.Review?) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var receipt: KutanaOutgoingConversationInvitation.Receipt?
@@ -43,6 +45,9 @@ struct KutanaPrivateConversationView: View {
     init(account: CKRecord.ID, recipient: Recipient?, outgoingOperationID: UUID,
          incoming: IncomingPointer?, hasExistingOutgoing: Bool = false,
          containerIdentifier: String = KutanaCloudCatalogue.identifier,
+         shortcut: KutanaConversationShortcut? = nil,
+         pendingWrite: KutanaPrivateConversationWrite.Review? = nil,
+         onPendingWrite: @escaping (KutanaPrivateConversationWrite.Review?) -> Void = { _ in },
          onOutgoingPrepared: @escaping (UUID) -> Void = { _ in }) {
         self.account = account
         self.recipient = recipient
@@ -51,6 +56,10 @@ struct KutanaPrivateConversationView: View {
         self.containerIdentifier = containerIdentifier
         self.hasExistingOutgoing = hasExistingOutgoing
         self.onOutgoingPrepared = onOutgoingPrepared
+        self.shortcut = shortcut
+        self.onPendingWrite = onPendingWrite
+        _pendingSend = State(initialValue: pendingWrite)
+        _draft = State(initialValue: pendingWrite?.draft.text ?? "")
     }
 
     private var router: KutanaPrivateConversationRoute { .init(containerIdentifier: containerIdentifier) }
@@ -108,6 +117,12 @@ struct KutanaPrivateConversationView: View {
                 Section("Nouveau message") {
                     TextField("Écrire un message", text: $draft, axis: .vertical)
                         .lineLimit(1...5).disabled(pendingSend != nil || busy)
+                    if let shortcut, pendingSend == nil {
+                        Button(shortcut.title, systemImage: "text.bubble") { draft = shortcut.apply(to: draft) }
+                            .disabled(busy || !draft.isEmpty)
+                            .accessibilityIdentifier("kutana-contextual-message-shortcut")
+                            .accessibilityHint("Remplit le brouillon. Rien n’est envoyé.")
+                    }
                     if pendingSend != nil {
                         Button("Vérifier le message", systemImage: "arrow.clockwise") {
                             Task { await refresh() }
@@ -142,6 +157,15 @@ struct KutanaPrivateConversationView: View {
         } message: { Text(draft) }
         .sheet(item: $handoff) { item in KutanaPrivateLinkActivityView(url: item.url) }
         .task { await refresh() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            // Only refresh while this screen is visible and active. This does
+            // not push notifications and never creates an invitation.
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                if receipt != nil || hasExistingOutgoing { await refresh() }
+            }
+        }
         .refreshable { await refresh() }
         .onChange(of: incoming) { _, _ in
             rows = []
@@ -241,6 +265,7 @@ struct KutanaPrivateConversationView: View {
         rows = loadedRows
         if let pendingSend, loadedRows.contains(where: { $0.isMine && $0.message.id == pendingSend.draft.id }) {
             self.pendingSend = nil
+            onPendingWrite(nil)
             draft = ""
             note = "Message enregistré dans la conversation."
         }
@@ -253,10 +278,12 @@ struct KutanaPrivateConversationView: View {
         failure = nil
         note = nil
         pendingSend = review
+        onPendingWrite(review)
         defer { busy = false }
         do {
             _ = try await pair.send(review, using: .live(container: container), confirmed: true)
             pendingSend = nil
+            onPendingWrite(nil)
             draft = ""
             note = "Message enregistré dans la conversation."
             if let receipt, let recipient {
@@ -298,6 +325,7 @@ struct KutanaPrivateInvitationReviewView: View {
     let account: CKRecord.ID
     let existingRecipient: KutanaPrivateConversationView.Recipient?
     let containerIdentifier: String
+    var canAccept: (KutanaPrivateConversationView.IncomingPointer, CKRecord.ID) -> Bool = { _, _ in true }
     let onAccepted: (KutanaPrivateConversationView.IncomingPointer, CKRecord.ID) -> Void
 
     @State private var busy = false
@@ -327,6 +355,14 @@ struct KutanaPrivateInvitationReviewView: View {
         defer { busy = false }
         let router = KutanaPrivateConversationRoute(containerIdentifier: containerIdentifier)
         do {
+            let facts = KutanaPrivateConversationRoute.InvitationFacts(metadata: metadata)
+            let proposed = try facts.stream(containerIdentifier: containerIdentifier, recipientID: account,
+                                            expectedSender: existingRecipient?.id)
+            let pointer = KutanaPrivateConversationView.IncomingPointer(rootID: proposed.rootID, shareID: facts.shareID)
+            guard canAccept(pointer, proposed.senderID) else {
+                failure = "Cette invitation ne correspond pas à la conversation déjà associée."
+                return
+            }
             let stream = try await router.accept(metadata, expectedAccount: account,
                                                  expectedSender: existingRecipient?.id, confirmed: true)
             onAccepted(.init(rootID: stream.rootID, shareID: metadata.share.recordID), stream.senderID)

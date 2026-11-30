@@ -52,7 +52,7 @@ actor KutanaPrivateConversationRoute {
             guard containerIdentifier == expectedContainer,
                   let rootID, KutanaPrivateMessage.validRoot(rootID),
                   shareID.zoneID == rootID.zoneID, shareID != rootID,
-                  let ownerID, ownerID != recipientID,
+                  let ownerID, ownerID != recipientID, rootID.zoneID.ownerName == ownerID.recordName,
                   (expectedSender == nil || ownerID == expectedSender),
                   isPrivateParticipant, isReadOnly, isPending != isAccepted,
                   publicAccessIsDisabled else { throw Rejection.invalidInvitation }
@@ -99,6 +99,7 @@ actor KutanaPrivateConversationRoute {
         let database = container.sharedCloudDatabase
         let root = try await database.record(for: rootID)
         guard let sender = root.creatorUserRecordID, sender != expectedAccount,
+              rootID.zoneID.ownerName == sender.recordName,
               expectedSender == nil || sender == expectedSender,
               root.share?.recordID == shareID,
               let share = try await database.record(for: shareID) as? CKShare else {
