@@ -1,7 +1,7 @@
 name: KUTANA native welcome QA
 on:
   push:
-    branches: [feature/kutana-welcome-20261130]
+    branches: [feature/kutana-first-launch-20261130]
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
             -scheme KUTANA-Native-Candidate -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO build
-      - name: Exercise first login and replayable welcome guide on iPhone Simulator
+      - name: Exercise first guest launch, skip, continue and relaunch on iPhone Simulator
         shell: bash
         run: |
           set -euo pipefail
