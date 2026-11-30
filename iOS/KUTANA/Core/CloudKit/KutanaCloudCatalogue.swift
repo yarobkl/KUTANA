@@ -234,6 +234,12 @@ enum KutanaCloudDecoding {
 enum KutanaCatalogueRecipient {
     enum Subject: String, Sendable { case job = "PublicJob", listing = "PublicListing" }
     enum Rejection: Error, Equatable { case invalidTarget, creatorUnavailable }
+    /// Call only after both IDs were obtained from the same real CloudKit
+    /// container: the current account and the record's verified system creator.
+    static func isCurrentAccount(_ creator: CKRecord.ID, account: CKRecord.ID) -> Bool {
+        creator == account
+    }
+
     static func resolve(record: CKRecord, expectedID: CKRecord.ID, subject: Subject,
                         systemCreator: CKRecord.ID?, now: Date) throws -> CKRecord.ID {
         guard record.recordID == expectedID, record.recordType == subject.rawValue,

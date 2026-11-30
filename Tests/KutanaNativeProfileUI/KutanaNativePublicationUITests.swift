@@ -1,13 +1,14 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
         if delayed { app.launchArguments += ["-kutanaPublicationDelayed"] }
         if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
         if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
+        if ownListing { app.launchArguments += ["-kutanaOwnListingFixture"] }
         app.launch()
         return app
     }
@@ -193,7 +194,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
     }
 
     func testSavedListingShowsCatalogueCardAndOpensItsFullDetail() {
-        let app = launch(market: true)
+        let app = launch(market: true, ownListing: true)
         let id = "00000000-0000-4000-8000-00000000000B"
         let quick = app.buttons["kutana-quick-favorite-\(id)"]
         let saveLabel = "Enregistrer Réfrigérateur 250 L d’occasion en favori"
@@ -215,6 +216,10 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Détails"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Réfrigérateur 250 L d’occasion"].exists)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Mise en marche possible")).firstMatch.exists)
+        let ownNotice = element("kutana-own-listing", in: app)
+        bringIntoView(ownNotice, in: app)
+        XCTAssertTrue(ownNotice.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["kutana-contact-listing-seller"].exists)
         let favorite = app.buttons["kutana-save-favorite"]
         XCTAssertEqual(favorite.label, "Favori enregistré")
         favorite.tap()

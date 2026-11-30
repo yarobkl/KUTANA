@@ -105,6 +105,8 @@ import UniformTypeIdentifiers
         let routedRecipient = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .job,
                                                                     systemCreator: serverCreator, now: now)
         precondition(routedRecipient == serverCreator && job["ownerID"] as? String != routedRecipient.recordName)
+        precondition(KutanaCatalogueRecipient.isCurrentAccount(routedRecipient, account: serverCreator))
+        precondition(!KutanaCatalogueRecipient.isCurrentAccount(routedRecipient, account: CKRecord.ID(recordName: "another-cloud-creator")))
         do {
             _ = try KutanaCatalogueRecipient.resolve(record: job, expectedID: job.recordID, subject: .job,
                                                      systemCreator: nil, now: now)
@@ -156,6 +158,16 @@ import UniformTypeIdentifiers
         precondition(Set(publicListing.allKeys()) == publicFields)
         let decodedPublic = try KutanaCloudDecoding.listing(publicListing, now: now)
         precondition(decodedPublic.seller_id == publicAuthor && decodedPublic.expires_at == now.addingTimeInterval(30 * 24 * 60 * 60))
+        let realSeller = try KutanaCatalogueRecipient.resolve(record: publicListing, expectedID: publicListing.recordID,
+                                                               subject: .listing, systemCreator: appleOpaqueID, now: now)
+        precondition(KutanaCatalogueRecipient.isCurrentAccount(realSeller, account: appleOpaqueID))
+        let possibleBuyer = CKRecord.ID(recordName: "anonymous-other-buyer")
+        precondition(!KutanaCatalogueRecipient.isCurrentAccount(realSeller, account: possibleBuyer))
+        do {
+            _ = try KutanaCatalogueRecipient.resolve(record: publicListing, expectedID: publicListing.recordID,
+                                                     subject: .listing, systemCreator: nil, now: now)
+            fatalError("A writable listing ownerID never proves ownership or routes a message")
+        } catch KutanaCatalogueRecipient.Rejection.creatorUnavailable {}
         let review = KutanaCloudPublication.Review(.listing(sampleDraft))
         let unavailable = KutanaCloudPublication(
             accountStatus: { .noAccount },

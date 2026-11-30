@@ -2,6 +2,7 @@
 import SwiftUI
 import AuthenticationServices
 import CloudKit
+import os
 
 /// Development catalogue. No legacy backend, private data or demo records
 /// are loaded. Publication and invitations remain disconnected from this UI.
@@ -25,6 +26,15 @@ struct KutanaCloudPreview: View {
     @State private var privateSheet: NativePrivateSheet?
     @State private var jobPublisher: JobPublisher?
     private struct JobPublisher: Identifiable { let id: String }
+    private struct ListingSellerKey: Hashable {
+        let listing: UUID
+        let profile: String
+    }
+    private enum ListingSellerState {
+        case ownListing, verified, unverified(String)
+    }
+    @State private var sellerChecks: [ListingSellerKey: ListingSellerState] = [:]
+    private static let sellerLog = Logger(subsystem: "fr.yaroconsulting.kutana", category: "listing-contact")
     @State private var privateError: String?
     private struct NativePrivateSheet: Identifiable {
         enum Content {
@@ -717,6 +727,108 @@ struct KutanaCloudPreview: View {
 
     // No synthetic users or application proofs in device/Release builds.
     #if KUTANA_NATIVE_CANDIDATE
+    private func sellerKey(for action: NativeDetailAction?) -> ListingSellerKey? {
+        guard catalogue != nil, appleSession.state == .signedIn, let profile = appleSession.profileKey,
+              case .listing(let listing)? = action else { return nil }
+        return .init(listing: listing.id, profile: profile)
+    }
+
+    @MainActor private func sellerContext(_ key: ListingSellerKey) async throws -> (account: CKRecord.ID, creator: CKRecord.ID) {
+        guard let catalogue, signedIn(as: key.profile) else { throw KutanaPrivateConversationRoute.Rejection.wrongAccount }
+        let router = KutanaPrivateConversationRoute()
+        let account = try await router.currentAccount()
+        let creator = try await catalogue.verifiedContactRecipient(id: key.listing, subject: .listing)
+        let current = try await router.currentAccount()
+        try Task.checkCancellation()
+        guard signedIn(as: key.profile), account == current else { throw KutanaPrivateConversationRoute.Rejection.wrongAccount }
+        return (account, creator)
+    }
+
+    @MainActor private func verifyListingSeller(_ key: ListingSellerKey) async {
+        sellerChecks[key] = nil
+        do {
+            let context = try await sellerContext(key)
+            sellerChecks[key] = KutanaCatalogueRecipient.isCurrentAccount(context.creator, account: context.account)
+                ? .ownListing : .verified
+        } catch {
+            guard !Task.isCancelled, signedIn(as: key.profile) else { return }
+            sellerChecks[key] = .unverified(sellerIssue(error))
+        }
+    }
+
+    private func sellerIssue(_ error: Error) -> String {
+        if let rejection = error as? KutanaCatalogueRecipient.Rejection {
+            switch rejection {
+            case .invalidTarget:
+                Self.sellerLog.notice("CloudKit listing no longer eligible for contact")
+                return "Cette annonce n’est plus disponible."
+            case .creatorUnavailable:
+                Self.sellerLog.notice("CloudKit listing creator metadata unavailable")
+                return "Le vendeur n’est pas joignable pour cette annonce."
+            }
+        }
+        if let account = error as? KutanaPrivateConversationRoute.Rejection {
+            switch account {
+            case .unavailable, .wrongAccount:
+                Self.sellerLog.notice("iCloud account unavailable or changed during seller verification")
+                return "Connecte-toi au bon compte iCloud pour contacter le vendeur."
+            default: break
+            }
+        }
+        if let cloud = error as? CKError {
+            Self.sellerLog.notice("CloudKit listing contact code: \(cloud.code.rawValue, privacy: .public)")
+            if cloud.code == .unknownItem { return "Cette annonce n’est plus disponible." }
+        } else {
+            Self.sellerLog.notice("iCloud listing contact failed without a CloudKit error code")
+        }
+        return "Impossible de vérifier le vendeur pour le moment."
+    }
+
+    @ViewBuilder private func listingSellerContact(_ listing: ListingRecord) -> some View {
+        let action = NativeDetailAction.listing(listing)
+        if let key = sellerKey(for: action) {
+            switch sellerChecks[key] {
+            case nil:
+                ProgressView("Vérification du vendeur…")
+            case .some(.ownListing):
+                ownListingNotice
+            case .some(.verified):
+                listingContactButton(action)
+            case .some(.unverified(let message)):
+                Text(message).foregroundStyle(.secondary)
+                Button("Revérifier le vendeur") { Task { await verifyListingSeller(key) } }
+            }
+        } else if fixtureOwnListing(listing) {
+            ownListingNotice
+        } else {
+            listingContactButton(action)
+        }
+    }
+
+    private var ownListingNotice: some View {
+        Label("C’est ton annonce", systemImage: "person.crop.circle.badge.checkmark")
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("kutana-own-listing")
+    }
+
+    private func fixtureOwnListing(_ listing: ListingRecord) -> Bool {
+        #if targetEnvironment(simulator)
+        return catalogue == nil && publishingTest && ProcessInfo.processInfo.arguments.contains("-kutanaOwnListingFixture")
+            && listing.id == KutanaCatalogueFixtures.listings.first?.id
+        #else
+        return false
+        #endif
+    }
+
+    private func listingContactButton(_ action: NativeDetailAction) -> some View {
+        Button {
+            Task { await openPrivateContact(action) }
+        } label: {
+            Label("Contacter le vendeur", systemImage: "bubble.left")
+        }
+        .accessibilityIdentifier("kutana-contact-listing-seller")
+    }
+
     @MainActor private func openPrivateContact(_ action: NativeDetailAction) async {
         guard appleSession.state == .signedIn, let key = appleSession.profileKey else {
             tab = .account
@@ -726,24 +838,23 @@ struct KutanaCloudPreview: View {
         case .job(let offer):
             privateSheet = .init(content: .application(offer, key))
         case .listing(let listing):
+            let seller = ListingSellerKey(listing: listing.id, profile: key)
             do {
-                guard let catalogue else { return }
-                let router = KutanaPrivateConversationRoute()
-                let account = try await router.currentAccount()
-                let peer = try await catalogue.verifiedContactRecipient(id: listing.id, subject: .listing)
-                let current = try await router.currentAccount()
-                guard signedIn(as: key), account == current, peer != account else {
-                    privateError = "Ce compte ne peut pas contacter le vendeur de cette annonce."
+                // A verified row is only a UI hint: revalidate before opening any conversation.
+                let context = try await sellerContext(seller)
+                if KutanaCatalogueRecipient.isCurrentAccount(context.creator, account: context.account) {
+                    sellerChecks[seller] = .ownListing
                     return
                 }
-                threads.load(profileKey: key, account: account)
-                guard let id = threads.open(peer: peer) else {
+                threads.load(profileKey: key, account: context.account)
+                guard let id = threads.open(peer: context.creator) else {
                     privateError = "Cette conversation privée n’a pas pu être enregistrée."
                     return
                 }
-                privateSheet = .init(content: .chat(id, account))
+                privateSheet = .init(content: .chat(id, context.account))
             } catch {
-                privateError = "Impossible de vérifier le vendeur de cette annonce dans iCloud."
+                guard !Task.isCancelled, signedIn(as: key) else { return }
+                sellerChecks[seller] = .unverified(sellerIssue(error))
             }
         }
     }
@@ -860,13 +971,15 @@ struct KutanaCloudPreview: View {
             #if KUTANA_NATIVE_CANDIDATE
             if let nativeAction {
                 Section {
-                    Button {
-                        Task { await openPrivateContact(nativeAction) }
-                    } label: {
-                        switch nativeAction {
-                        case .job: Label("Postuler avec un CV", systemImage: "doc.badge.plus")
-                        case .listing: Label("Contacter le vendeur", systemImage: "bubble.left")
+                    switch nativeAction {
+                    case .job:
+                        Button {
+                            Task { await openPrivateContact(nativeAction) }
+                        } label: {
+                            Label("Postuler avec un CV", systemImage: "doc.badge.plus")
                         }
+                    case .listing(let listing):
+                        listingSellerContact(listing)
                     }
                 }
             }
@@ -883,6 +996,12 @@ struct KutanaCloudPreview: View {
                 }
             }
         }
+        #if KUTANA_NATIVE_CANDIDATE
+        .task(id: sellerKey(for: nativeAction)) {
+            guard let key = sellerKey(for: nativeAction) else { return }
+            await verifyListingSeller(key)
+        }
+        #endif
         .safeAreaInset(edge: .bottom) {
             Button {
                 toggleBookmark(id: id, in: bookmarks)
