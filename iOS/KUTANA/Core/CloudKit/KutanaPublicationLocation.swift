@@ -41,6 +41,8 @@ struct KutanaPublicationLocation: View {
                 LabeledContent("Ville", value: city.isEmpty ? "Choisir" : city)
             }
             .disabled(country.isEmpty)
+            .accessibilityLabel("Ville")
+            .accessibilityValue(city.isEmpty ? "Choisir" : city)
             .accessibilityIdentifier("kutana-publication-city")
             TextField("Quartier (facultatif)", text: $district)
                 .accessibilityIdentifier("kutana-publication-district")

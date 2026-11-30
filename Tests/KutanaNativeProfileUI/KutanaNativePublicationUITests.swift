@@ -13,10 +13,32 @@ final class KutanaNativePublicationUITests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    private func tap(_ item: XCUIElement, in app: XCUIApplication, scroll: Bool = false) {
-        if scroll {
-            for _ in 0..<6 where !item.isHittable { app.swipeUp() }
+    private func bringIntoView(_ item: XCUIElement, in app: XCUIApplication) {
+        let nav = app.navigationBars.firstMatch
+        let minY = nav.frame.maxY + 12
+        for _ in 0..<11 {
+            if item.exists {
+                let y = item.frame.midY
+                let keyboard = app.keyboards.firstMatch
+                let maxY = keyboard.exists ? keyboard.frame.minY - 15 : app.frame.maxY - 35
+                if item.isHittable && y > minY && y < maxY { return }
+                if y < minY {
+                    nudge(app, down: true)
+                    continue
+                }
+            }
+            nudge(app, down: false)
         }
+    }
+
+    private func nudge(_ app: XCUIApplication, down: Bool) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: down ? 0.29 : 0.50))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: down ? 0.50 : 0.29))
+        from.press(forDuration: 0.05, thenDragTo: to)
+    }
+
+    private func tap(_ item: XCUIElement, in app: XCUIApplication, scroll: Bool = false) {
+        if scroll { bringIntoView(item, in: app) }
         XCTAssertTrue(item.waitForExistence(timeout: 8), "Missing \(item)")
         item.tap()
     }
@@ -36,11 +58,11 @@ final class KutanaNativePublicationUITests: XCTestCase {
             tap(app.buttons["kutana-country-CM"], in: app)
             tap(city, in: app)
             tap(app.buttons["Yaoundé"].firstMatch, in: app)
-            XCTAssertTrue(app.staticTexts["Yaoundé"].exists)
+            XCTAssertEqual(city.value as? String, "Yaoundé")
         }
         tap(country, in: app)
         tap(app.buttons["kutana-country-CG"], in: app)
-        if changeCountry { XCTAssertFalse(app.staticTexts["Yaoundé"].exists) }
+        if changeCountry { XCTAssertEqual(city.value as? String, "Choisir") }
         tap(city, in: app)
         tap(app.buttons["Brazzaville"].firstMatch, in: app)
         enter("Moungali", at: "kutana-publication-district", in: app)
@@ -75,7 +97,9 @@ final class KutanaNativePublicationUITests: XCTestCase {
         tap(app.buttons["kutana-close-writing-suggestion"], in: app, scroll: true)
         XCTAssertTrue(app.navigationBars["Déposer une annonce"].exists)
         let title = app.textFields["kutana-listing-title"]
-        for _ in 0..<4 where !title.isHittable { app.swipeDown() }
+        if !title.exists {
+            for _ in 0..<7 where !title.exists { nudge(app, down: true) }
+        }
         XCTAssertEqual(title.value as? String, "Radio")
         let button = app.buttons["kutana-review-listing"]
         tap(button, in: app, scroll: true)
