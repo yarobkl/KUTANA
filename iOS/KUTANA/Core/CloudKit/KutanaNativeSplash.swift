@@ -8,6 +8,19 @@ struct KutanaNativeLaunch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var complete = false
     @State private var interactive = false
+    @State private var showFirstWelcome = false
+
+    private var welcomeStorageKey: String? {
+        #if targetEnvironment(simulator)
+        let process = ProcessInfo.processInfo
+        if process.arguments.contains("-kutanaVisualQA") {
+            guard let token = process.environment["KUTANA_WELCOME_UI_TEST"],
+                  let run = UUID(uuidString: token) else { return nil }
+            return "kutana.firstLaunchWelcome.fixture." + run.uuidString
+        }
+        #endif
+        return "kutana.firstLaunchWelcome.v1"
+    }
 
     var body: some View {
         KutanaCloudPreview()
@@ -24,6 +37,24 @@ struct KutanaNativeLaunch: View {
             .onChange(of: reduceMotion, initial: true) { _, reduced in
                 if reduced { complete = true }
             }
+            .onChange(of: complete, initial: true) { _, finished in
+                guard finished, let key = welcomeStorageKey,
+                      !UserDefaults.standard.bool(forKey: key) else { return }
+                showFirstWelcome = true
+            }
+            .sheet(isPresented: $showFirstWelcome, onDismiss: markWelcomeSeen) {
+                KutanaFirstWelcome {
+                    markWelcomeSeen()
+                    showFirstWelcome = false
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+    }
+
+    private func markWelcomeSeen() {
+        guard let key = welcomeStorageKey else { return }
+        UserDefaults.standard.set(true, forKey: key)
     }
 }
 
