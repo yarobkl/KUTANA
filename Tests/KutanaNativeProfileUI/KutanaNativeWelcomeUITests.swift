@@ -16,7 +16,7 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         app.launch()
         let account = app.tabBars.buttons["Compte"]
         XCTAssertTrue(account.waitForExistence(timeout: 20))
-        XCTAssertTrue(account.isHittable)
+        waitForHittable(account)
         XCTAssertFalse(title.exists)
         account.tap()
         let guide = app.descendants(matching: .any)["kutana-welcome-open-guide"].firstMatch
@@ -32,11 +32,23 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 20))
         start.tap()
         XCTAssertTrue(app.navigationBars["Annonces"].waitForExistence(timeout: 10))
+        XCTAssertTrue(start.waitForNonExistence(timeout: 10))
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Annonces"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.tabBars.buttons["Annonces"].isHittable)
+        let account = app.tabBars.buttons["Compte"]
+        waitForHittable(account)
+        XCTAssertFalse(app.staticTexts["kutana-welcome-title"].exists)
         XCTAssertFalse(start.exists)
+        account.tap()
+        XCTAssertTrue(app.navigationBars["Compte"].waitForExistence(timeout: 10))
+    }
+
+    private func waitForHittable(_ element: XCUIElement) {
+        // The intro animation briefly exposes the tab before accepting touches.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            element.exists && element.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
     }
 
     private func launchAsGuest() -> XCUIApplication {
