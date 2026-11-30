@@ -17,6 +17,7 @@ struct KutanaCloudPreview: View {
     @State private var showListingComposer = false
     @State private var fixtureSignedIn = false
     @State private var fixtureListingPendingID: UUID?
+    @State private var fixtureJobPendingID: UUID?
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -156,7 +157,9 @@ struct KutanaCloudPreview: View {
     }
 
     private var fixtureListingSubmission: KutanaListingSubmission {
-        let photoIncident = ProcessInfo.processInfo.arguments.contains("-kutanaPublicationPhotoIncident")
+        let arguments = ProcessInfo.processInfo.arguments
+        let photoIncident = arguments.contains("-kutanaPublicationPhotoIncident")
+        let rejected = arguments.contains("-kutanaPublicationRejected")
         return KutanaListingSubmission(isTest: true, send: { snapshot in
             guard snapshot.input.p_city == "Brazzaville",
                   snapshot.input.p_description.contains("Moungali") else {
@@ -169,10 +172,13 @@ struct KutanaCloudPreview: View {
                   snapshot.input.p_description.hasPrefix("Ceci est un tst") else {
                 throw KutanaCloudPublication.Rejection.localPreparationFailed
             }
+            try await Task.sleep(for: .seconds(4))
+            if rejected { throw KutanaCloudPublication.Rejection.serverRefused }
             fixtureListingPendingID = snapshot.id
             throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
         }, check: { id in
-            photoIncident && id == fixtureListingPendingID ? .published : .unresolved
+            try await Task.sleep(for: .seconds(4))
+            return photoIncident && id == fixtureListingPendingID ? .published : .unresolved
         })
     }
 
@@ -252,8 +258,15 @@ struct KutanaCloudPreview: View {
         let delayed = ProcessInfo.processInfo.arguments.contains("-kutanaPublicationDelayed")
         return KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
             try verifyJobFixture(review)
-            if delayed { throw KutanaCloudPublication.Rejection.unexpectedSavedRecord }
-        }, check: { _, _ in delayed ? .published : .unresolved })
+            if delayed {
+                try await Task.sleep(for: .seconds(4))
+                fixtureJobPendingID = review.id
+                throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
+            }
+        }, check: { id, _ in
+            try await Task.sleep(for: .seconds(4))
+            return delayed && id == fixtureJobPendingID ? .published : .unresolved
+        })
     }
 
     private func verifyJobFixture(_ review: KutanaCloudPublication.Review) throws {

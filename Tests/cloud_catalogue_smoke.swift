@@ -194,6 +194,10 @@ import UniformTypeIdentifiers
             _ = try await differentCreator.publish(review, confirmed: true, now: now)
             fatalError("Must not report success for the wrong creator")
         } catch KutanaCloudPublication.Rejection.unexpectedSavedRecord {}
+        precondition(!KutanaCloudPublication.shouldSignalSuccess(from: false, to: false))
+        precondition(KutanaCloudPublication.shouldSignalSuccess(from: false, to: true))
+        precondition(!KutanaCloudPublication.shouldSignalSuccess(from: true, to: true))
+        precondition(!KutanaCloudPublication.shouldSignalSuccess(from: true, to: false))
         try await verifyPublicationRecovery(job: shortJob, creator: appleOpaqueID)
         let chosenRecipient = CKRecord.ID(recordName: "synthetic-recipient")
         let reviewedShare = KutanaPrivateInvitation.Review(kind: .applicationCV, recipientID: chosenRecipient)

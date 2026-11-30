@@ -152,26 +152,64 @@ struct KutanaPublicationPendingNotice: View {
     }
 }
 
-struct KutanaPublicationSuccess: View {
+/// A single status row occupies the publish button's place until there is an
+/// authoritative result. The moving arc has a constant length, not a percent.
+struct KutanaPublicationIndicator: View {
+    let confirmed: Bool
+    let checking: Bool
     let title: String
     let id: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
+
+    private let stroke = StrokeStyle(lineWidth: 2, lineCap: .round)
+    private var caption: String { confirmed ? title : (checking ? "Vérification…" : "Publication…") }
 
     var body: some View {
-        Label {
-            Text(title)
-        } icon: {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(KutanaTheme.accent)
-                .scaleEffect(reduceMotion || appeared ? 1 : 0.78)
-                .accessibilityHidden(true)
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().strokeBorder(.secondary.opacity(0.20), lineWidth: 2)
+                if !confirmed && !reduceMotion {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                        Circle()
+                            .trim(from: 0, to: 0.28)
+                            .stroke(Color.secondary, style: stroke)
+                            .rotationEffect(.degrees(
+                                tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1 * 360 - 90
+                            ))
+                    }
+                }
+                Circle()
+                    .trim(from: 0, to: confirmed ? 1 : (reduceMotion ? 0.28 : 0))
+                    .stroke(confirmed ? Color.green : Color.secondary, style: stroke)
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .opacity(confirmed ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12).delay(0.18), value: confirmed)
+            }
+            .padding(1)
+            .frame(width: 23, height: 23)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: confirmed)
+            .accessibilityHidden(true)
+            Text(caption).fontWeight(confirmed ? .semibold : .regular)
         }
-        .fontWeight(.semibold)
-        .accessibilityIdentifier(id)
-        .onAppear {
-            guard !reduceMotion else { appeared = true; return }
-            withAnimation(.smooth(duration: 0.28)) { appeared = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(caption)
+        .accessibilityIdentifier(confirmed ? id : (checking ? "kutana-publication-checking" : "kutana-publication-sending"))
+    }
+}
+
+extension View {
+    /// Attach to the stable form, not the conditional indicator, so revisiting
+    /// the row or scrolling it back onscreen cannot produce another pulse.
+    func kutanaPublicationFeedback(confirmed: Bool, title: String) -> some View {
+        self.sensoryFeedback(.impact(weight: .light, intensity: 0.65), trigger: confirmed) { wasConfirmed, isConfirmed in
+            KutanaCloudPublication.shouldSignalSuccess(from: wasConfirmed, to: isConfirmed)
+        }
+        .onChange(of: confirmed) { wasConfirmed, isConfirmed in
+            guard KutanaCloudPublication.shouldSignalSuccess(from: wasConfirmed, to: isConfirmed) else { return }
+            AccessibilityNotification.Announcement(title).post()
         }
     }
 }

@@ -57,6 +57,10 @@ actor KutanaCloudPublication {
         case published, missing, unresolved
     }
 
+    nonisolated static func shouldSignalSuccess(from wasConfirmed: Bool, to isConfirmed: Bool) -> Bool {
+        !wasConfirmed && isConfirmed
+    }
+
     /// Only a random ID and one-way digests are retained; never store the
     /// form fields, images, CloudKit system ID or Apple sign-in ID.
     struct Pending: Codable, Equatable, Sendable {

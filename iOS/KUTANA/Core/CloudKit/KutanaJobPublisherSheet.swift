@@ -59,12 +59,9 @@ struct KutanaJobPublisherSheet: View {
                     case .editing:
                         Button(reference == nil ? "Publier mon annonce" : "Réessayer cette publication", action: publish)
                             .accessibilityIdentifier("kutana-post-job")
-                    case .sending:
-                        ProgressView("Publication…")
-                    case .checking:
-                        ProgressView("Vérification…")
-                    case .published:
-                        KutanaPublicationSuccess(title: "Offre publiée", id: "kutana-job-published")
+                    case .sending, .checking, .published:
+                        KutanaPublicationIndicator(confirmed: status == .published, checking: status == .checking,
+                                                   title: "Offre publiée", id: "kutana-job-published")
                     case .pending:
                         KutanaPublicationPendingNotice(check: verify)
                     }
@@ -92,7 +89,7 @@ struct KutanaJobPublisherSheet: View {
                 }
             }
             .interactiveDismissDisabled(status.busy)
-            .sensoryFeedback(.success, trigger: status == .published) { _, confirmed in confirmed }
+            .kutanaPublicationFeedback(confirmed: status == .published, title: "Offre publiée")
             .task(id: auth.scope()) {
                 guard status == .editing, let current = auth.scope(),
                       let pending = KutanaCloudPublication.pending(kind: .job, scope: current) else { return }

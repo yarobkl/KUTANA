@@ -99,10 +99,9 @@ struct KutanaListingComposer: View {
                 .disabled(posting || posted || uncertain)
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section {
-                    if posted {
-                        KutanaPublicationSuccess(title: "Annonce publiée", id: "kutana-listing-published")
-                    } else if posting {
-                        ProgressView(checking ? "Vérification…" : "Publication…")
+                    if posted || posting {
+                        KutanaPublicationIndicator(confirmed: posted, checking: checking, title: "Annonce publiée",
+                                                   id: "kutana-listing-published")
                     } else if uncertain {
                         KutanaPublicationPendingNotice(check: verify)
                     } else {
@@ -136,7 +135,7 @@ struct KutanaListingComposer: View {
             .sheet(item: $review) { snapshot in
                 KutanaListingReviewSheet(snapshot: snapshot, submission: submission)
             }
-            .sensoryFeedback(.success, trigger: posted) { _, confirmed in confirmed }
+            .kutanaPublicationFeedback(confirmed: posted, title: "Annonce publiée")
             .task { await loadVisualQAFixturesIfRequested() }
             .task(id: auth?.scope()) {
                 guard !posting, !posted, !uncertain, let current = auth?.scope(),

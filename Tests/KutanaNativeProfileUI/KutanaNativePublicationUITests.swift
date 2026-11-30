@@ -1,12 +1,13 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
         if delayed { app.launchArguments += ["-kutanaPublicationDelayed"] }
         if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
+        if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
         app.launch()
         return app
     }
@@ -96,10 +97,16 @@ final class KutanaNativePublicationUITests: XCTestCase {
         enter("une semaine sur deux", at: "kutana-job-rhythm", in: app)
         enter("Poste RH.", at: "kutana-job-description", in: app)
         tap(app.buttons["kutana-post-job"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-sending", in: app).waitForExistence(timeout: 2))
+        XCTAssertFalse(element("kutana-job-published", in: app).exists)
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
         XCTAssertTrue(element("kutana-publication-pending", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(element("kutana-job-published", in: app).exists)
         XCTAssertFalse(app.buttons["kutana-post-job"].exists)
         tap(app.buttons["kutana-check-publication"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-checking", in: app).waitForExistence(timeout: 2))
+        XCTAssertFalse(element("kutana-job-published", in: app).exists)
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
         XCTAssertTrue(element("kutana-job-published", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(element("kutana-publication-pending", in: app).exists)
     }
@@ -141,14 +148,38 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Photo principale"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Photo 2"].exists)
         tap(app.buttons["kutana-review-listing"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-sending", in: app).waitForExistence(timeout: 2))
+        XCTAssertFalse(element("kutana-job-published", in: app).exists)
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
         XCTAssertTrue(element("kutana-publication-pending", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(element("kutana-listing-published", in: app).exists)
         XCTAssertFalse(app.buttons["kutana-review-listing"].exists)
         tap(app.buttons["kutana-check-publication"], in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-checking", in: app).waitForExistence(timeout: 2))
+        XCTAssertFalse(element("kutana-job-published", in: app).exists)
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
         XCTAssertTrue(element("kutana-listing-published", in: app).waitForExistence(timeout: 8))
-        bringIntoView(app.staticTexts["Photo principale"], in: app)
-        XCTAssertTrue(app.staticTexts["Photo principale"].exists)
+        let cover = app.staticTexts["Photo principale"]
+        for _ in 0..<7 where !cover.exists { nudge(app, down: true) }
+        XCTAssertTrue(cover.exists)
         XCTAssertTrue(app.staticTexts["Photo 2"].exists)
+    }
+
+    func testRejectedListingStopsTheRingAndKeepsDraftWithoutSuccess() {
+        let app = launch(market: true, photoIncident: true, rejected: true)
+        tap(element("kutana-create-listing", in: app), in: app)
+        XCTAssertTrue(app.staticTexts["Photo principale"].waitForExistence(timeout: 8))
+        let publish = app.buttons["kutana-review-listing"]
+        tap(publish, in: app, scroll: true)
+        XCTAssertTrue(element("kutana-publication-sending", in: app).waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["iCloud a refusé la publication. Vérifie ton compte et réessaie."].waitForExistence(timeout: 8))
+        XCTAssertFalse(element("kutana-publication-sending", in: app).exists)
+        XCTAssertFalse(element("kutana-publication-checking", in: app).exists)
+        XCTAssertFalse(element("kutana-listing-published", in: app).exists)
+        XCTAssertTrue(publish.exists)
+        let title = app.textFields["kutana-listing-title"]
+        for _ in 0..<7 where !title.exists { nudge(app, down: true) }
+        XCTAssertEqual(title.value as? String, "TEST")
     }
 
     func testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory() {
