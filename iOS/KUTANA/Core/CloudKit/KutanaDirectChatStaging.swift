@@ -236,7 +236,7 @@ actor KutanaDirectChatStaging {
         return outbox[user, default: []]
     }
 
-    private func actor(for token: UUID, now: Date) throws -> UUID {
+    private func authenticatedUser(for token: UUID, now: Date) throws -> UUID {
         guard let fixture else { throw Failure.disabled }
         let matched = fixture.sessions.filter { $0.token == token }
         guard matched.count == 1, let session = matched.first, session.expiresAt > now, !revoked.contains(token) else {
