@@ -19,6 +19,9 @@ struct KutanaCloudPreview: View {
     @State private var fixtureSignedIn = false
     @State private var fixtureListingPendingID: UUID?
     @State private var fixtureJobPendingID: UUID?
+    // XCUITest must have time to snapshot both indeterminate states on slow
+    // hosted simulators. Only the synthetic send/check closures use this delay.
+    private static let publicationFixtureDelay: Duration = .seconds(10)
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -184,12 +187,12 @@ struct KutanaCloudPreview: View {
                   snapshot.input.p_description.hasPrefix("Ceci est un tst") else {
                 throw KutanaCloudPublication.Rejection.localPreparationFailed
             }
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: Self.publicationFixtureDelay)
             if rejected { throw KutanaCloudPublication.Rejection.serverRefused }
             fixtureListingPendingID = snapshot.id
             throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
         }, check: { id in
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: Self.publicationFixtureDelay)
             return photoIncident && id == fixtureListingPendingID ? .published : .unresolved
         })
     }
@@ -271,12 +274,12 @@ struct KutanaCloudPreview: View {
         return KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
             try verifyJobFixture(review)
             if delayed {
-                try await Task.sleep(for: .seconds(4))
+                try await Task.sleep(for: Self.publicationFixtureDelay)
                 fixtureJobPendingID = review.id
                 throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
             }
         }, check: { id, _ in
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: Self.publicationFixtureDelay)
             return delayed && id == fixtureJobPendingID ? .published : .unresolved
         })
     }
@@ -549,14 +552,20 @@ struct KutanaCloudPreview: View {
                 if !listings.isEmpty {
                     Section("Annonces") {
                         ForEach(listings) { listing in
-                            favoriteCard(id: listing.id, destination: .listing(listing)) { listingCard(listing) }
+                            favoriteCard(id: listing.id, destination: .listing(listing),
+                                         summary: "\(listing.title), \(price(listing.price_xaf)), \(listing.city), \(ListingCategories.title(listing.category))") {
+                                listingCard(listing)
+                            }
                         }
                     }
                 }
                 if !jobs.isEmpty {
                     Section("Offres d’emploi") {
                         ForEach(jobs) { job in
-                            favoriteCard(id: job.id, destination: .job(job)) { jobCard(job) }
+                            favoriteCard(id: job.id, destination: .job(job),
+                                         summary: "\(job.title), \(job.company), \(job.city), \(job.contract_type)") {
+                                jobCard(job)
+                            }
                         }
                     }
                 }
@@ -585,7 +594,7 @@ struct KutanaCloudPreview: View {
         }
     }
 
-    private func favoriteCard<Card: View>(id: UUID, destination: FavoriteDestination,
+    private func favoriteCard<Card: View>(id: UUID, destination: FavoriteDestination, summary: String,
                                           @ViewBuilder card: () -> Card) -> some View {
         Button { favoriteDetail = destination } label: {
             HStack(spacing: 10) {
@@ -597,6 +606,7 @@ struct KutanaCloudPreview: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(summary)
         .accessibilityIdentifier("kutana-favorite-item-\(id.uuidString)")
     }
 
