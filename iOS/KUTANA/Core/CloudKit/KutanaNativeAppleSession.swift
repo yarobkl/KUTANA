@@ -54,7 +54,13 @@ final class KutanaNativeAppleSession: ObservableObject {
             }
             revision += 1
             if keychain.save(Data(credential.user.utf8), account: accountKey) == errSecSuccess {
-                profileKey = KutanaLocalAvatar.key(for: credential.user)
+                let key = KutanaLocalAvatar.key(for: credential.user)
+                if let name = credential.fullName, let store = try? KutanaLocalAvatar.system() {
+                    // Apple may only share this on initial authorization. Missing or
+                    // invalid details never block sign-in and are not retrieved from iCloud.
+                    try? store.prefillAppleName(name, for: key)
+                }
+                profileKey = key
                 state = .signedIn
             } else {
                 state = .temporarilyUnavailable

@@ -72,6 +72,11 @@ extension KutanaLocalAvatar {
         let givenName: String
         let familyName: String
         let photo: Data?
+        let preventAppleNamePrefill: Bool?
+    }
+
+    private func profileFile(for key: String) throws -> URL {
+        try url(for: key).deletingPathExtension().appendingPathExtension("profile-v1.json")
     }
 
     static func validatedNames(given: String, family: String) throws -> (String, String) {
@@ -91,15 +96,10 @@ extension KutanaLocalAvatar {
     }
 
     func loadProfile(for key: String) throws -> KutanaLocalProfile {
-        let file = try url(for: key).deletingPathExtension().appendingPathExtension("profile-v1.json")
-        guard FileManager.default.fileExists(atPath: file.path) else {
+        guard let value = try readProfileFile(for: key) else {
             // A bad legacy JPEG must not prevent editing the name or replacing the photo.
             return KutanaLocalProfile(photo: try? load(for: key))
         }
-        let metadata = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard metadata.isRegularFile == true, let size = metadata.fileSize,
-              (1...250_000).contains(size) else { throw ProfileError.invalidFile }
-        let value = try JSONDecoder().decode(ProfileFile.self, from: Data(contentsOf: file))
         let names = try Self.validatedNames(given: value.givenName, family: value.familyName)
         if let photo = value.photo, !(1...Self.maximumSize).contains(photo.count) {
             throw StoreError.tooLarge
@@ -107,16 +107,40 @@ extension KutanaLocalAvatar {
         return KutanaLocalProfile(givenName: names.0, familyName: names.1, photo: value.photo)
     }
 
+    private func readProfileFile(for key: String) throws -> ProfileFile? {
+        let file = try profileFile(for: key)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let metadata = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard metadata.isRegularFile == true, let size = metadata.fileSize,
+              (1...250_000).contains(size) else { throw ProfileError.invalidFile }
+        return try JSONDecoder().decode(ProfileFile.self, from: Data(contentsOf: file))
+    }
+
+    func prefillAppleName(_ name: PersonNameComponents, for key: String) throws {
+        guard let first = name.givenName, let last = name.familyName else { return }
+        let names = try Self.validatedNames(given: first, family: last)
+        guard !names.0.isEmpty, !names.1.isEmpty,
+              try readProfileFile(for: key)?.preventAppleNamePrefill != true else { return }
+        var current = try loadProfile(for: key)
+        guard current.displayName.isEmpty else { return }
+        current.givenName = names.0
+        current.familyName = names.1
+        try saveProfile(current, for: key)
+    }
+
     @discardableResult
     func saveProfile(_ profile: KutanaLocalProfile, for key: String) throws -> KutanaLocalProfile {
-        let file = try url(for: key).deletingPathExtension().appendingPathExtension("profile-v1.json")
+        let file = try profileFile(for: key)
         let names = try Self.validatedNames(given: profile.givenName, family: profile.familyName)
         if let photo = profile.photo, !(1...Self.maximumSize).contains(photo.count) {
             throw StoreError.tooLarge
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        let data = try encoder.encode(ProfileFile(givenName: names.0, familyName: names.1, photo: profile.photo))
+        let previous = try readProfileFile(for: key)
+        let cleared = names.0.isEmpty && (previous?.preventAppleNamePrefill == true || !(previous?.givenName ?? "").isEmpty)
+        let data = try encoder.encode(ProfileFile(givenName: names.0, familyName: names.1, photo: profile.photo,
+                                                       preventAppleNamePrefill: cleared ? true : nil))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

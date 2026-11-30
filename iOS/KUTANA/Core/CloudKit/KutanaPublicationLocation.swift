@@ -108,7 +108,7 @@ struct KutanaPublicationAuth {
             Button("Continuer avec Apple (test)", action: simulateLogin)
                 .accessibilityIdentifier("kutana-guest-login-fixture")
         } else {
-            SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: complete)
+            SignInWithAppleButton(.signIn, onRequest: { $0.requestedScopes = [.fullName] }, onCompletion: complete)
                 .frame(height: 44)
         }
         Button("Continuer le brouillon", action: cancel)

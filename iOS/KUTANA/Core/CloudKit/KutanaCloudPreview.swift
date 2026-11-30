@@ -441,7 +441,7 @@ struct KutanaCloudPreview: View {
                         Label("Connecté avec Apple", systemImage: "checkmark.circle")
                         Button("Déconnecter le compte Apple", action: appleSession.signOut)
                     case .signedOut, .temporarilyUnavailable:
-                        SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: finishAppleSignIn)
+                        SignInWithAppleButton(.signIn, onRequest: { $0.requestedScopes = [.fullName] }, onCompletion: finishAppleSignIn)
                             .frame(height: 44)
                         if appleSession.state == .temporarilyUnavailable {
                             Text("Connexion Apple temporairement indisponible.").font(.footnote)
