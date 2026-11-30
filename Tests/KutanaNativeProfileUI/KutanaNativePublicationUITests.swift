@@ -33,13 +33,13 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertTrue(country.waitForExistence(timeout: 8))
         if changeCountry {
             tap(country, in: app)
-            tap(app.staticTexts["Cameroun"].firstMatch, in: app)
+            tap(app.buttons["kutana-country-CM"], in: app)
             tap(city, in: app)
             tap(app.buttons["Yaoundé"].firstMatch, in: app)
             XCTAssertTrue(app.staticTexts["Yaoundé"].exists)
         }
         tap(country, in: app)
-        tap(app.staticTexts["Congo-Brazzaville"].firstMatch, in: app)
+        tap(app.buttons["kutana-country-CG"], in: app)
         if changeCountry { XCTAssertFalse(app.staticTexts["Yaoundé"].exists) }
         tap(city, in: app)
         tap(app.buttons["Brazzaville"].firstMatch, in: app)

@@ -29,15 +29,11 @@ struct KutanaPublicationLocation: View {
 
     var body: some View {
         Section {
-            Picker("Pays", selection: Binding(get: { country }, set: { value in
-                if value != country { country = value; city = ""; district = "" }
-            })) {
-                Text("Choisir").tag("")
-                ForEach(Self.countries, id: \.code) { entry in
-                    Text(entry.name).tag(entry.code)
-                }
+            NavigationLink {
+                CountryList(country: $country, city: $city, district: $district)
+            } label: {
+                LabeledContent("Pays", value: country.isEmpty ? "Choisir" : Self.name(for: country))
             }
-            .pickerStyle(.navigationLink)
             .accessibilityIdentifier("kutana-publication-country")
             NavigationLink {
                 CityList(cities: Self.cities[country] ?? [], city: $city)
@@ -50,6 +46,24 @@ struct KutanaPublicationLocation: View {
                 .accessibilityIdentifier("kutana-publication-district")
         } header: {
             Text("Lieu")
+        }
+    }
+
+    private struct CountryList: View {
+        @Binding var country: String
+        @Binding var city: String
+        @Binding var district: String
+        @Environment(\.dismiss) private var dismiss
+
+        var body: some View {
+            List(KutanaPublicationLocation.countries, id: \.code) { entry in
+                Button(entry.name) {
+                    if entry.code != country { country = entry.code; city = ""; district = "" }
+                    dismiss()
+                }
+                .accessibilityIdentifier("kutana-country-" + entry.code)
+            }
+            .navigationTitle("Choisir un pays")
         }
     }
 
