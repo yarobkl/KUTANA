@@ -48,6 +48,21 @@ final class KutanaNativePublicationUITests: XCTestCase {
         item.tap()
     }
 
+    private func openJobForm(in app: XCUIApplication) {
+        let button = app.buttons["kutana-open-job-publisher"].firstMatch
+        let form = app.navigationBars["Publier une offre"]
+        let hittable = NSPredicate { _, _ in button.exists && button.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: nil)], timeout: 15),
+                       .completed, "The toolbar button must be tappable after the opening overlay")
+        button.tap()
+        if !form.waitForExistence(timeout: 5), button.isHittable {
+            // Hosted iPhone can transition its toolbar geometry after XCTest
+            // calculated the first point. Do not retry if the form is already open.
+            button.tap()
+        }
+        XCTAssertTrue(form.waitForExistence(timeout: 8))
+    }
+
     private func assertPublishPill(_ item: XCUIElement, in app: XCUIApplication) {
         bringIntoView(item, in: app)
         XCTAssertTrue(item.isHittable)
@@ -90,8 +105,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
 
     func testOfferOpensImmediatelyAndPublishesShortDraft() {
         let app = launch(market: false)
-        tap(element("kutana-open-job-publisher", in: app), in: app)
-        XCTAssertTrue(app.navigationBars["Publier une offre"].waitForExistence(timeout: 8))
+        openJobForm(in: app)
         selectLocation(in: app, changeCountry: true)
         enter("RH", at: "kutana-job-title", in: app)
         enter("AB", at: "kutana-job-company", in: app)
@@ -108,7 +122,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
 
     func testDelayedCloudAcknowledgementDoesNotShowSuccessBeforeVerifiedRead() {
         let app = launch(market: false, delayed: true)
-        tap(element("kutana-open-job-publisher", in: app), in: app)
+        openJobForm(in: app)
         selectLocation(in: app, changeCountry: false)
         enter("RH", at: "kutana-job-title", in: app)
         enter("AB", at: "kutana-job-company", in: app)
