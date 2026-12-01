@@ -42,8 +42,10 @@ struct KutanaJobApplyButton: View {
 
 /// A ring is indeterminate: it never looks complete until the server confirms.
 struct KutanaApplicationSendIndicator: View {
-    enum State: Equatable { case sending, savingCV, confirmed }
-    let state: State
+    enum Phase: Equatable { case sending, savingCV, confirmed }
+    let state: Phase
+
+    init(state: Phase) { self.state = state }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spin = false
     @State private var reveal = false
