@@ -162,6 +162,20 @@ struct KutanaSupabaseChatTransport: Sendable {
         return try await request(payload, session: session)
     }
 
+    struct ChatProfile: Decodable, Equatable, Sendable {
+        let displayName: String?
+        let avatarJpeg: Data?
+    }
+
+    func chatProfile(_ operation: String, reference: UUID? = nil, name: String? = nil,
+                     avatar: Data? = nil, session: Session) async throws -> ChatProfile {
+        var payload = ["action": "chat_profile", "operation": operation]
+        if let reference { payload["reference"] = reference.uuidString }
+        if let name { payload["display_name"] = name }
+        if let avatar { payload["avatar_jpeg"] = avatar.base64EncodedString() }
+        return try await request(payload, session: session)
+    }
+
     private func request<T: Decodable>(_ body: [String: any Sendable], session: Session? = nil) async throws -> T {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] as? String == "configuration" ? 5 : 10)
         request.httpMethod = "POST"

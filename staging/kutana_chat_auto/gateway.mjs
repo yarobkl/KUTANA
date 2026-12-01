@@ -130,6 +130,35 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
       }
       if(!secret)return response(401,{error:"bad_session"});
       const opts={p_digest:await digest(secret),p_action:input.action};
+      if(input.action==="chat_profile"){
+        const operation=input.operation;
+        if(!["self","save","hide","listing","thread"].includes(operation))return response(400,{error:"invalid_request"});
+        const withTarget=operation==="listing"||operation==="thread";
+        if((withTarget&&!uuid(input.reference))||(!withTarget&&input.reference!==undefined)||
+           input.peer!==undefined||input.owner!==undefined||input.phone!==undefined||input.email!==undefined)
+          return response(400,{error:"invalid_request"});
+        let args={p_digest:opts.p_digest,p_operation:operation};
+        if(operation==="save"){
+          const name=typeof input.display_name==="string"?input.display_name.trim():"";
+          const a=input.avatar_jpeg;
+          if(!name||[...name].length>44||/[\p{Cc}@]/u.test(name)||/^[+0-9(). -]+$/.test(name)||
+             (a!=null&&(typeof a!=="string"||a.length>18668||a.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(a))))
+            return response(400,{error:"invalid_request"});
+          args.p_name=name;
+          args.p_avatar=a??null;
+        }else if(input.display_name!==undefined||input.avatar_jpeg!==undefined)
+          return response(400,{error:"invalid_request"});
+        if(operation==="thread")args.p_reference=input.reference;
+        if(operation==="listing"){
+          if(await rpc("kutana_chat_auto_access",{p_digest:opts.p_digest,p_action:"validate"})!==true)
+            return response(401,{error:"bad_session"});
+          const listing=await apple.listing(input.reference);
+          if(!listing)return response(404,{error:"contact_unavailable"});
+          args.p_peer=await fingerprint(listing.owner);
+        }
+        return response(200,await rpc("kutana_chat_profile_access",args));
+      }
+
       if(input.action==="quick_apply"||input.action==="quick_applications"){
         const sending=input.action==="quick_apply";
         if(!uuid(input.reference))return response(400,{error:"invalid_request"});

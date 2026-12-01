@@ -1,0 +1,7 @@
+# Profil des discussions KUTANA
+
+An optional and explicitly shared display name and thumbnail are separate from the existing private device profile. In Account → Mon profil dans les discussions, the person enters or changes a name, optionally chooses a photo in the system picker, and explicitly publishes or hides the card. Do not copy Apple names, the local profile, emails or phones. The editor explains its precise audience. The native client re-encodes photos as tiny JPEG thumbnails; the server caps size, verifies framing, and never returns owner identifiers.
+
+The listing route resolves the exact published CloudKit record and derives the real owner server-side. The inbox route permits only participants of the exact thread. Profile fields never participate in message addressing; changing/hiding a card cannot redirect a message or recreate a thread. Do not add a directory lookup by raw owner identifier. If the person did not share a profile, show the role and separate listing title, plus the default icon.
+
+This candidate needs unit tests, real iOS cloud compilation, gated production migration + backward compatible gateway deployment and signed client plist flag `KutanaChatProfileEnabled` (defaults off). Validate with two consenting synthetic accounts; include two sellers with identical listing titles, profile rename/hide with the same thread, and rejection of unauthenticated/third-party requests. Do not automatically publish any existing local profile. No production change in this candidate.

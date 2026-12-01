@@ -4,7 +4,7 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
     func testVisibleButtonOpensComposerWhileNetworkIsUnavailable() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaMarket", "-kutanaChatLatencyFixture"]
+        app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaMarket", "-kutanaChatLatencyFixture", "-kutanaChatProfileFixture"]
         app.launch()
         let listing = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "kutana-market-listing-")).firstMatch
@@ -22,6 +22,7 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         XCTAssertTrue(field.isEnabled)
         XCTAssertTrue(app.staticTexts["kutana-chat-recipient-role"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["kutana-chat-context-listing"].exists)
+        XCTAssertEqual(app.staticTexts["kutana-chat-recipient-name"].label, "Camille de test")
         XCTAssertEqual(app.staticTexts["kutana-chat-recipient-role"].label, "Vendeur de l’annonce")
         XCTAssertFalse(app.buttons["kutana-chat-send"].isEnabled)
         XCTAssertFalse(app.buttons["Continuer avec Apple"].exists)

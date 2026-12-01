@@ -1,5 +1,6 @@
 #if KUTANA_NATIVE_CANDIDATE
 import SwiftUI
+import UIKit
 
 @MainActor
 struct KutanaDirectChatScreen: View {
@@ -14,11 +15,14 @@ struct KutanaDirectChatScreen: View {
     let isCurrentProfile: () -> Bool
     @ObservedObject var identity: KutanaDirectChatSession
     var offlineFixture = false
+    var showChatProfiles = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeThread: UUID?
     @State private var selectedThreadTitle: String?
+    @State private var participantProfile: Transport.ChatProfile?
+    @State private var participantKey: ProfileTarget?
     @State private var threads: [Transport.Thread] = []
     @State private var messages: [Transport.Message] = []
     @FocusState private var composing: Bool
@@ -90,6 +94,7 @@ struct KutanaDirectChatScreen: View {
                     do { try await Task.sleep(for: .seconds(12)) } catch { return }
                 }
             }
+            .task(id: profileTarget) { await loadParticipantProfile() }
             .onChange(of: identity.session?.id) { _, current in
                 guard current != nil, awaitedSession, active else { return }
                 awaitedSession = false
@@ -102,7 +107,7 @@ struct KutanaDirectChatScreen: View {
                 }
             }
             .onChange(of: lifecycle) { _, state in
-                if state != .active { messages = []; threads = [] }
+                if state != .active { messages = []; threads = []; participantProfile = nil; participantKey = nil }
             }
         }
     }
@@ -126,18 +131,53 @@ struct KutanaDirectChatScreen: View {
         }
     }
 
+    private struct ProfileTarget: Hashable {
+        let operation: String
+        let reference: UUID
+        let session: UUID
+    }
+
+    private var profileTarget: ProfileTarget? {
+        guard showChatProfiles, active, let session = identity.session else { return nil }
+        if let listing { return .init(operation: "listing", reference: listing.id, session: session.id) }
+        if let activeThread { return .init(operation: "thread", reference: activeThread, session: session.id) }
+        return nil
+    }
+
+    private func loadParticipantProfile() async {
+        participantProfile = nil
+        participantKey = nil
+        guard let target = profileTarget, let session = identity.session, !offlineFixture else { return }
+        let profile = try? await identity.transport.chatProfile(target.operation, reference: target.reference, session: session)
+        guard !Task.isCancelled, profileTarget == target, active else { return }
+        participantKey = target
+        participantProfile = profile
+    }
+
     private var recipientContext: some View {
         let threadTitle = selectedThreadTitle ?? threads.first(where: { $0.id == activeThread })?.title
         let title = listing?.title ?? threadTitle
         let city = listing?.city.trimmingCharacters(in: .whitespacesAndNewlines)
         let role = listing == nil ? "Contact de l’annonce" : "Vendeur de l’annonce"
+        let card: Transport.ChatProfile?
+        #if targetEnvironment(simulator)
+        if offlineFixture, ProcessInfo.processInfo.arguments.contains("-kutanaChatProfileFixture") {
+            card = .init(displayName: "Camille de test", avatarJpeg: nil)
+        } else {
+            card = participantKey == profileTarget ? participantProfile : nil
+        }
+        #else
+        card = participantKey == profileTarget ? participantProfile : nil
+        #endif
         return HStack(spacing: 12) {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
+            KutanaChatProfileAvatar(photo: card?.avatarJpeg, size: 37)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(role).font(.subheadline.weight(.semibold))
+                if let name = card?.displayName {
+                    Text(name).font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("kutana-chat-recipient-name")
+                }
+                Text(role).font((card?.displayName != nil) ? .caption : .subheadline.weight(.semibold))
                     .accessibilityIdentifier("kutana-chat-recipient-role")
                 if let title, !title.isEmpty {
                     Text("Annonce : \(title)")

@@ -317,7 +317,7 @@ struct KutanaCloudPreview: View {
             KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title, city: $0.city) },
                 profileKey: destination.profile,
                 isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
-                identity: destination.session, offlineFixture: chatLatencyFixture)
+                identity: destination.session, offlineFixture: chatLatencyFixture, showChatProfiles: chatProfilesEnabled)
         }
         .task(id: chatScenePhase == .active ? appleSession.profileKey : nil) {
             guard chatScenePhase == .active, let profile = appleSession.profileKey,
@@ -594,6 +594,14 @@ struct KutanaCloudPreview: View {
                             }
                             .id(key)
                         }
+                        #if KUTANA_NATIVE_CANDIDATE
+                        if chatProfilesEnabled, let key = appleSession.profileKey, let apiKey = directChatKey,
+                           let transport = try? KutanaSupabaseChatTransport(publishableKey: apiKey) {
+                            NavigationLink {
+                                KutanaChatProfileEditor(transport: transport, isCurrent: { signedIn(as: key) })
+                            } label: { Label("Mon profil dans les discussions", systemImage: "person.crop.circle") }
+                        }
+                        #endif
                         Label("Connecté avec Apple", systemImage: "checkmark.circle")
                         Button("Déconnecter le compte Apple", action: appleSession.signOut)
                     case .signedOut, .temporarilyUnavailable:
@@ -1164,6 +1172,10 @@ struct KutanaCloudPreview: View {
         guard chatLatencyFixture || signedIn(as: profileKey), let session = prepareDirectChat() else { return }
         chatDestination = .init(listing: listing, profile: profileKey, session: session)
     }
+    private var chatProfilesEnabled: Bool {
+        directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaChatProfileEnabled") as? Bool == true
+    }
+
     private var quickApplyEnabled: Bool {
         directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaQuickApplicationEnabled") as? Bool == true
     }

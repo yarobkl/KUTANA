@@ -24,6 +24,7 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/quick_application.test.sql
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/identity_proof.test.sql
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/engagement.test.sql
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/chat_profile.test.sql
         env:
           PGPASSWORD: local-only
       - run: node --test staging/kutana_chat_auto/*.test.mjs
