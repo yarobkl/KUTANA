@@ -1,0 +1,51 @@
+name: KUTANA iPhone navigation recording
+on:
+  push:
+    branches: [qa/kutana-navigation-recording-20261201]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Record actual simulator interaction with synthetic content
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100
+          out="$RUNNER_TEMP/kutana-navigation-video"
+          mkdir -p "$out"
+          git rev-parse HEAD^ > "$out/app-source.txt"
+          xcrun simctl list devices booted > "$out/simulator.txt"
+          build=(xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device"
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/kutana-video-build" CODE_SIGNING_ALLOWED=NO)
+          "${build[@]}" build-for-testing
+          xcrun simctl io "$device" recordVideo --codec=h264 --mask=ignored "$out/KUTANA-Navigation.mp4" > "$out/recording.log" 2>&1 &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
+          sleep 2
+          rc=0
+          "${build[@]}" -resultBundlePath "$RUNNER_TEMP/kutana-navigation.xcresult" -only-testing:KUTANANativeProfileUITests/KutanaNativeNavigationVideoUITests test-without-building || rc=$?
+          kill -INT "$recorder" 2>/dev/null || true
+          wait "$recorder" || true
+          printf '%s\n' "$rc" > "$out/test-exit-code.txt"
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/kutana-navigation.xcresult" > "$out/test-summary.json" || true
+          test -s "$out/KUTANA-Navigation.mp4"
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kutana-navigation-iphone-recording
+          path: ${{ runner.temp }}/kutana-navigation-video
+          if-no-files-found: warn
+          retention-days: 7
