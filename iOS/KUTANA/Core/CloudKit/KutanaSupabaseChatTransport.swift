@@ -116,6 +116,14 @@ struct KutanaSupabaseChatTransport: Sendable {
             "reference": thread.uuidString, "id": message.uuidString], session: session)
         guard ok else { throw Failure.invalidResponse }
     }
+    func alerts(session: Session) async throws -> KutanaAlertFeed {
+        try await request(["action": "alerts", "operation": "list"], session: session)
+    }
+
+    func openAlert(_ id: UUID, session: Session) async throws -> KutanaAlertDestination {
+        try await request(["action": "alerts", "operation": "open", "reference": id.uuidString], session: session)
+    }
+
     func inbox(session: Session) async throws -> [Thread] {
         try await request(["action":"inbox"], session: session)
     }
