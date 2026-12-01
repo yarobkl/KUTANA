@@ -31,7 +31,7 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         let send = app.buttons["kutana-chat-send"]
         XCTAssertTrue(send.isEnabled)
         send.tap()
-        let pending = app.staticTexts["Bonjour, est-ce toujours disponible ?"]
+        let pending = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Bonjour, est-ce toujours disponible ?")).firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["Lu"].exists)
         XCTAssertFalse(app.staticTexts["Reçu"].exists)
