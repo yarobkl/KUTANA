@@ -78,7 +78,7 @@ struct KutanaQuickApplication: View {
     @MainActor private func loadProfile() {
         guard isCurrent(), names.isEmpty, !sent else { return }
         if fixture { names = ["Camille", "Exemple"]; return }
-        if let local = try? KutanaLocalAvatar().loadProfile(for: profile),
+        if let local = try? KutanaLocalAvatar.system().loadProfile(for: profile),
            !local.givenName.isEmpty, !local.familyName.isEmpty {
             names = [local.givenName, local.familyName]
         }
