@@ -1,4 +1,5 @@
 """Check an isolated Apple development QA build without exposing signing data."""
+import argparse
 import datetime as dt
 import plistlib
 import sys
@@ -11,13 +12,14 @@ CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 SERVICES = "com.apple.developer.icloud-services"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
 APPLE_TEAM = "com.apple.developer.team-identifier"
+PUSH = "aps-environment"
 
 
 def values(field):
     return field if isinstance(field, list) else [field]
 
 
-def verify(info, signature, profile, now):
+def verify(info, signature, profile, now, *, push_recipe=False):
     failures = []
     app_id = f"{TEAM}.{BUNDLE}"
     allowed = profile.get("Entitlements", {})
@@ -44,6 +46,20 @@ def verify(info, signature, profile, now):
         ("Default" in values(signature.get(APPLE_SIGN_IN)) and "Default" in values(allowed.get(APPLE_SIGN_IN)),
          "Sign in with Apple capability missing"),
     )
+    if push_recipe:
+        devices = profile.get("ProvisionedDevices")
+        ios_platforms = info.get("CFBundleSupportedPlatforms")
+        transport = info.get("NSAppTransportSecurity", {})
+        # No debug transport exceptions in an artifact with real identity/push.
+        checks += (
+            (signature.get(PUSH) == "development" and allowed.get(PUSH) == "development",
+             "Signed app and profile must both use APNs Sandbox"),
+            (type(devices) is list and all(type(d) is str and d.strip() == d and d for d in devices)
+             and len({d.casefold() for d in devices}) == 2,
+             "Expected exactly two distinct registered devices"),
+            (ios_platforms == ["iPhoneOS"], "Expected an iPhoneOS device artifact"),
+            (type(transport) is dict and not transport, "ATS exceptions are not allowed for the push recipe"),
+        )
     for valid, reason in checks:
         if not valid:
             failures.append(reason)
@@ -70,18 +86,34 @@ def self_test():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--self-test"]:
+    parser = argparse.ArgumentParser(description="Check an isolated signed CloudQA development artifact.")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--push-recipe", action="store_true")
+    parser.add_argument("plists", nargs="*")
+    args = parser.parse_args()
+    if args.self_test and not args.plists and not args.push_recipe:
         self_test()
-    elif len(sys.argv) == 4:
-        blobs = []
-        for path in sys.argv[1:]:
-            with open(path, "rb") as source:
-                blobs.append(plistlib.load(source))
-        failures = verify(*blobs, dt.datetime.now(dt.timezone.utc))
+    elif len(args.plists) == 3 and not args.self_test:
+        try:
+            blobs = []
+            for path in args.plists:
+                with open(path, "rb") as source:
+                    blob = plistlib.load(source)
+                if type(blob) is not dict:
+                    raise ValueError
+                blobs.append(blob)
+            if type(blobs[2].get("Entitlements")) is not dict:
+                raise ValueError
+        except (OSError, ValueError, TypeError, plistlib.InvalidFileException):
+            raise SystemExit("CloudQA preflight: unreadable signing input") from None
+        failures = verify(*blobs, dt.datetime.now(dt.timezone.utc), push_recipe=args.push_recipe)
         if failures:
             for reason in failures:
                 print(f"CloudQA preflight: {reason}", file=sys.stderr)
             sys.exit(1)
-        print("Signed CloudQA development entitlements verified")
+        if args.push_recipe:
+            print("Signed CloudQA development entitlements verified for APNs Sandbox")
+        else:
+            print("Signed CloudQA development entitlements verified")
     else:
-        raise SystemExit("Usage: kutana-device-preflight.py <Info.plist> <signed-entitlements.plist> <profile.plist>")
+        parser.error("Provide Info.plist, signed entitlements and profile plist, or --self-test")
