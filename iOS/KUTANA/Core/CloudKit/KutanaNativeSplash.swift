@@ -2,13 +2,17 @@
 import SwiftUI
 import UIKit
 import AVFoundation
+import UserNotifications
 
 /// The catalogue remains mounted and keeps its own layout and system tab bar.
 struct KutanaNativeLaunch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var complete = false
     @State private var interactive = false
     @State private var showFirstWelcome = false
+    @State private var welcomeReady = false
+    @State private var askingForNotifications = false
 
     private var welcomeStorageKey: String? {
         #if targetEnvironment(simulator)
@@ -38,11 +42,18 @@ struct KutanaNativeLaunch: View {
                 if reduced { complete = true }
             }
             .onChange(of: complete, initial: true) { _, finished in
-                guard finished, let key = welcomeStorageKey,
-                      !UserDefaults.standard.bool(forKey: key) else { return }
-                showFirstWelcome = true
+                guard finished, let key = welcomeStorageKey else { return }
+                if UserDefaults.standard.bool(forKey: key) { welcomeReady = true }
+                else { showFirstWelcome = true }
             }
-            .sheet(isPresented: $showFirstWelcome, onDismiss: markWelcomeSeen) {
+            .task(id: welcomeReady && scenePhase == .active) {
+                guard welcomeReady, scenePhase == .active else { return }
+                await requestNotificationsIfNeeded()
+            }
+            .sheet(isPresented: $showFirstWelcome, onDismiss: {
+                markWelcomeSeen()
+                welcomeReady = true
+            }) {
                 KutanaFirstWelcome {
                     markWelcomeSeen()
                     showFirstWelcome = false
@@ -50,6 +61,26 @@ struct KutanaNativeLaunch: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
+    }
+
+    @MainActor private func requestNotificationsIfNeeded() async {
+        #if !targetEnvironment(simulator)
+        guard Bundle.main.object(forInfoDictionaryKey: "KutanaNativeAlertsEnabled") as? Bool == true,
+              !askingForNotifications else { return }
+        let key = "kutana.didAskForNotificationPermission.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        askingForNotifications = true
+        defer { askingForNotifications = false }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard !Task.isCancelled, scenePhase == .active else { return }
+        if settings.authorizationStatus == .notDetermined {
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+            } catch { return }
+        }
+        UserDefaults.standard.set(true, forKey: key)
+        #endif
     }
 
     private func markWelcomeSeen() {

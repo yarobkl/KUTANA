@@ -1,5 +1,6 @@
 #if DEBUG || KUTANA_NATIVE_CANDIDATE
 import SwiftUI
+import UIKit
 import AuthenticationServices
 import CloudKit
 import os
@@ -239,7 +240,7 @@ struct KutanaCloudPreview: View {
     private static let liveCatalogue = KutanaCloudCatalogue()
     private let catalogue: KutanaCloudCatalogue?
     private let identity: KutanaCloudIdentity?
-    private enum Tab: Hashable { case jobs, market, favorites, account }
+    private enum Tab: Hashable { case jobs, market, messages, favorites, account }
 
     init() {
         #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
@@ -388,6 +389,9 @@ struct KutanaCloudPreview: View {
         TabView(selection: tabBarSelection) {
             jobsTab.tabItem { Label("Emploi", systemImage: "briefcase") }.tag(Tab.jobs)
             marketTab.tabItem { Label("Annonces", systemImage: "tag") }.tag(Tab.market)
+            #if KUTANA_NATIVE_CANDIDATE
+            messagesTab.tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.messages)
+            #endif
             favoritesTab.tabItem { Label("Favoris", systemImage: "heart") }.tag(Tab.favorites)
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
@@ -608,7 +612,9 @@ struct KutanaCloudPreview: View {
                     catalogueControls(items: ["CDI", "CDD", "Stage", "Alternance"], selection: $contract,
                                       subtitle: "Offres au Congo", market: false)
                 }
+                #if !KUTANA_NATIVE_CANDIDATE
                 Section { catalogueFilterRow("Type de contrat", control: jobContractFilter) }
+                #endif
                 let visible = jobs.filter {
                     $0.contract_type == (contract ?? $0.contract_type)
                         && KutanaCatalogueResults.matches(jobSearch, values: [$0.title, $0.company, $0.city, $0.contract_type])
@@ -655,13 +661,16 @@ struct KutanaCloudPreview: View {
             .toolbar {
                 #if KUTANA_NATIVE_CANDIDATE
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        jobPublisher = .init(id: UUID().uuidString)
-                    } label: { Label("Publier une offre", systemImage: "plus") }
-                        .accessibilityIdentifier("kutana-open-job-publisher")
-                }
-                if showCatalogueAlertBell {
-                    ToolbarItem(placement: .topBarTrailing) { catalogueAlertBell }
+                    KutanaCatalogueActionRail(showsBell: showCatalogueAlertBell) {
+                        jobContractFilter
+                    } bell: {
+                        catalogueAlertBell
+                    } publish: {
+                        Button {
+                            jobPublisher = .init(id: UUID().uuidString)
+                        } label: { Label("Publier une offre", systemImage: "plus") }
+                            .accessibilityIdentifier("kutana-open-job-publisher")
+                    }
                 }
                 #endif
             }
@@ -694,10 +703,12 @@ struct KutanaCloudPreview: View {
                     catalogueControls(items: ListingCategories.all, selection: $category,
                                       subtitle: "Acheter et vendre au Congo", market: true)
                 }
+                #if !KUTANA_NATIVE_CANDIDATE
                 Section {
                     catalogueFilterRow("Catégorie", control: filterMenu("Catégorie", selection: $category,
                                        values: ListingCategories.all + listings.map(\.category)))
                 }
+                #endif
                 let now = Date.now
                 let visible = listings.filter {
                     ($0.expires_at.map { $0 > now } ?? (catalogue == nil)) &&
@@ -746,14 +757,20 @@ struct KutanaCloudPreview: View {
             .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    #if KUTANA_NATIVE_CANDIDATE
+                    KutanaCatalogueActionRail(showsBell: showCatalogueAlertBell) {
+                        filterMenu("Catégorie", selection: $category, values: ListingCategories.all + listings.map(\.category))
+                    } bell: {
+                        catalogueAlertBell
+                    } publish: {
+                        Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
+                            .accessibilityIdentifier("kutana-create-listing")
+                    }
+                    #else
                     Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
                         .accessibilityIdentifier("kutana-create-listing")
+                    #endif
                 }
-                #if KUTANA_NATIVE_CANDIDATE
-                if showCatalogueAlertBell {
-                    ToolbarItem(placement: .topBarTrailing) { catalogueAlertBell }
-                }
-                #endif
             }
             .sheet(isPresented: $showListingComposer) {
                 #if KUTANA_NATIVE_CANDIDATE
@@ -766,6 +783,55 @@ struct KutanaCloudPreview: View {
             .onAppear { hasVisitedMarket = true }
         }
     }
+
+    #if KUTANA_NATIVE_CANDIDATE
+    private var messagesTab: some View {
+        Group {
+            if let key = appleSession.profileKey, signedIn(as: key) {
+                if directChatEnabled, let identity = directChat {
+                    KutanaDirectChatScreen(listing: nil, profileKey: key,
+                        isCurrentProfile: { signedIn(as: key) }, identity: identity,
+                        showChatProfiles: chatProfilesEnabled, embeddedInTab: true,
+                        legacyThreadIDs: threads.threads.map(\.id),
+                        openLegacyThread: { id in Task { await openPrivateInbox(threadID: id) } })
+                    .id(key)
+                } else {
+                    NavigationStack {
+                        Group {
+                            if !directChatEnabled {
+                                if threads.threads.isEmpty {
+                                    ContentUnavailableView("Aucune conversation", systemImage: "bubble.left")
+                                } else {
+                                    List(threads.threads) { thread in
+                                        Button("Conversation privée") {
+                                            Task { await openPrivateInbox(threadID: thread.id) }
+                                        }
+                                    }
+                                }
+                            } else {
+                                ProgressView("Ouverture des messages…")
+                                    .task { _ = prepareDirectChat() }
+                            }
+                        }
+                        .navigationTitle("Messages")
+                    }
+                }
+            } else {
+                NavigationStack {
+                    VStack(spacing: 18) {
+                        ContentUnavailableView("Tes conversations ici", systemImage: "bubble.left.and.bubble.right",
+                            description: Text("Connecte-toi avec Apple pour retrouver tes messages privés."))
+                        SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
+                            .frame(maxWidth: 300).frame(height: 44)
+                    }
+                    .padding()
+                    .navigationTitle("Messages")
+                }
+            }
+        }
+        .accessibilityIdentifier("kutana-messages-tab-content")
+    }
+    #endif
 
     private var accountTab: some View {
         NavigationStack {
@@ -800,8 +866,11 @@ struct KutanaCloudPreview: View {
                             } label: { Label("Mon profil dans les discussions", systemImage: "person.crop.circle") }
                         }
                         #endif
-                        Label("Connecté avec Apple", systemImage: "checkmark.circle")
-                        Button("Déconnecter le compte Apple") { appleSession.signOut() }
+                        Button("Déconnexion", role: .destructive) {
+                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                            appleSession.signOut()
+                        }
+                        .accessibilityIdentifier("kutana-apple-sign-out")
                     case .signedOut, .temporarilyUnavailable:
                         SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
                             .frame(height: 44)
@@ -820,34 +889,18 @@ struct KutanaCloudPreview: View {
                     }
                     .accessibilityIdentifier("kutana-my-publications")
                 }
-                if appleSession.state == .signedIn {
-                    Section("Échanges privés") {
-                        if directChatEnabled, let key = appleSession.profileKey {
-                            Button("Messages", systemImage: "bubble.left.and.bubble.right") {
-                                showDirectChat(listing: nil, profileKey: key)
-                            }
-                            .accessibilityIdentifier("kutana-open-direct-inbox")
-                        }
-                        ForEach(shareInbox.invitations.filter(\.isApplication)) { invitation in
+                let receivedApplications = shareInbox.invitations.filter(\.isApplication)
+                if appleSession.state == .signedIn, !receivedApplications.isEmpty {
+                    Section("Candidatures reçues") {
+                        ForEach(receivedApplications) { invitation in
                             Button("Ouvrir une candidature reçue") {
                                 Task { await openPrivateInbox(invitation) }
                             }
                         }
-                        ForEach(threads.threads) { thread in
-                            Button("Conversation privée") { Task { await openPrivateInbox(threadID: thread.id) } }
-                        }
-                        if !shareInbox.invitations.contains(where: \.isApplication) && threads.threads.isEmpty {
-                            Text("Aucun échange pour le moment.").foregroundStyle(.secondary)
-                        }
                     }
                 }
                 #endif
-                Section {
-                    NavigationLink {
-                        KutanaAlertPreferences()
-                    } label: { Label("Réglages des notifications", systemImage: "slider.horizontal.3") }
-                    .accessibilityIdentifier("kutana-notification-settings")
-                }
+
                 Section {
                     Button { reportSheet = .init(subject: .appProblem) } label: {
                         Label("Aide", systemImage: "questionmark.circle")

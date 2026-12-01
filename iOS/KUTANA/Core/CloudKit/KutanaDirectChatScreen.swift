@@ -19,6 +19,9 @@ struct KutanaDirectChatScreen: View {
     var notificationThread: UUID? = nil
     var notificationTitle: String? = nil
     var notificationDraft = ""
+    var embeddedInTab = false
+    var legacyThreadIDs: [UUID] = []
+    var openLegacyThread: ((UUID) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,6 +62,13 @@ struct KutanaDirectChatScreen: View {
                     List {
                         if active {
                             if identity.session != nil { inbox }
+                            if embeddedInTab, let openLegacyThread, !legacyThreadIDs.isEmpty {
+                                Section("Anciennes conversations") {
+                                    ForEach(legacyThreadIDs, id: \.self) { id in
+                                        Button("Conversation privée") { openLegacyThread(id) }
+                                    }
+                                }
+                            }
                             if let message = loadError ?? identity.error {
                                 Text(message).foregroundStyle(.secondary)
                                 Button("Réessayer") {
@@ -73,9 +83,11 @@ struct KutanaDirectChatScreen: View {
             .navigationTitle(conversation ? "Discussion" : "Messages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer", systemImage: "xmark.circle.fill") { dismiss() }
-                        .labelStyle(.iconOnly)
+                if !embeddedInTab {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Fermer", systemImage: "xmark.circle.fill") { dismiss() }
+                            .labelStyle(.iconOnly)
+                    }
                 }
                 if listing == nil && activeThread != nil {
                     ToolbarItem(placement: .topBarLeading) {

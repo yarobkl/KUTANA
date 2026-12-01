@@ -21,6 +21,16 @@ final class KutanaNativeAlertRoutingUITests: XCTestCase {
 
     func testBellOpensExactPrivateConversation() {
         let app = launch(market: true)
+        let plus = app.buttons["kutana-create-listing"]
+        let bell = app.buttons["kutana-alert-inbox"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        XCTAssertTrue(bell.waitForExistence(timeout: 10))
+        XCTAssertLessThan(bell.frame.midX, plus.frame.midX)
+        let start = bell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = plus.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        start.press(forDuration: 0.06, thenDragTo: end)
+        XCTAssertFalse(app.buttons["kutana-alert-A101B880-D032-4B58-B536-998468881001"].exists)
+        XCTAssertTrue(plus.isHittable)
         openBell(app)
         let message = app.buttons["kutana-alert-A101B880-D032-4B58-B536-998468881001"]
         XCTAssertTrue(message.waitForExistence(timeout: 10))

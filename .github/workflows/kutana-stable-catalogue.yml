@@ -80,6 +80,7 @@ jobs:
             -parallel-testing-enabled NO \
             -only-testing:KUTANANativeProfileUITests/KutanaNativeTabNavigationUITests \
             -only-testing:KUTANANativeProfileUITests/KutanaNativeAlertRoutingUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeOwnedPublicationsUITests \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testSavedListingShowsCatalogueCardAndOpensItsFullDetail \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication \

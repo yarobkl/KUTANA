@@ -176,13 +176,31 @@ struct KutanaMyPublications: View {
     private func findJobs(in catalogue: KutanaCloudCatalogue, account: CKRecord.ID,
                           cursor: CKQueryOperation.Cursor?, requested: Bool) async throws -> KutanaCloudCatalogue.Page<JobRecord>? {
         guard requested else { return nil }
-        return try await catalogue.myPublishedJobs(creator: account, cursor: cursor)
+        return try await scanUntilFirstMatch(from: cursor) {
+            try await catalogue.myPublishedJobs(creator: account, cursor: $0)
+        }
     }
 
     private func findListings(in catalogue: KutanaCloudCatalogue, account: CKRecord.ID,
                               cursor: CKQueryOperation.Cursor?, requested: Bool) async throws -> KutanaCloudCatalogue.Page<ListingRecord>? {
         guard requested else { return nil }
-        return try await catalogue.myPublishedListings(creator: account, cursor: cursor)
+        return try await scanUntilFirstMatch(from: cursor) {
+            try await catalogue.myPublishedListings(creator: account, cursor: $0)
+        }
+    }
+    // A public catalogue page can contain zero of this account's publications.
+    private func scanUntilFirstMatch<Item: Sendable>(
+        from cursor: CKQueryOperation.Cursor?,
+        read: (CKQueryOperation.Cursor?) async throws -> KutanaCloudCatalogue.Page<Item>
+    ) async throws -> KutanaCloudCatalogue.Page<Item> {
+        var next = cursor
+        for _ in 0..<4 {
+            try Task.checkCancellation()
+            let page = try await read(next)
+            if !page.items.isEmpty || page.cursor == nil { return page }
+            next = page.cursor
+        }
+        return .init(items: [], cursor: next)
     }
 }
 

@@ -8,7 +8,7 @@ final class KutanaNativeTabNavigationUITests: XCTestCase {
         let bar = app.tabBars.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 12))
 
-        for label in ["Favoris", "Emploi", "Compte", "Annonces"] {
+        for label in ["Favoris", "Emploi", "Messages", "Compte", "Annonces"] {
             let item = bar.buttons[label]
             XCTAssertTrue(item.waitForExistence(timeout: 5), label)
             let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: item)
@@ -16,6 +16,9 @@ final class KutanaNativeTabNavigationUITests: XCTestCase {
             item.tap()
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: item)
             XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, label)
+            if label == "Messages" {
+                XCTAssertTrue(app.staticTexts["Tes conversations ici"].waitForExistence(timeout: 5))
+            }
             item.tap()
             XCTAssertTrue(item.isSelected, label)
         }
