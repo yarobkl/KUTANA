@@ -1,0 +1,98 @@
+name: KUTANA catalogue stability and tab navigation QA
+on:
+  push:
+    branches: [audit/kutana-stable-catalogue]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - name: Run Swift contract smoke tests
+        run: bash Tests/run-smoke.sh
+      - name: Apple-native catalogue mapping tests
+        if: success() || failure()
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macosx13.0" \
+            iOS/KUTANA/Core/Domain/Models.swift \
+            iOS/KUTANA/Core/Domain/Drafts.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudCatalogue.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudIdentity.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateCloud.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPublicRecordFactory.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudPublication.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateInvitation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaListingPhotos.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudListingMedia.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaSellerLifecycle.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateSellerArchive.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateMessage.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaLocalAvatar.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaModerationReport.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRead.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationWrite.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaContactPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaApplicationPDF.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRoute.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaOutgoingConversationInvitation.swift \
+            Tests/KutanaPrivateConversationRouteSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateApplicationTransfer.swift \
+            Tests/KutanaPrivateApplicationAccessSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaRecognition.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaFeaturedRotation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaAlertPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaWritingPolicy.swift \
+            iOS/KUTANA/Core/Storage/SecureTokenStore.swift \
+            Tests/cloud_catalogue_smoke.swift -o /tmp/kutana-cloud-catalogue
+          /tmp/kutana-cloud-catalogue
+      - name: Validate coordinated chat reconnects
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          swiftc -D KUTANA_NATIVE_CANDIDATE -o "$RUNNER_TEMP/kutana-chat-races" Tests/direct_chat_session_races.swift iOS/KUTANA/Core/CloudKit/KutanaDirectChatSession.swift
+          "$RUNNER_TEMP/kutana-chat-races"
+      - if: success() || failure()
+        id: project
+        run: xcodegen generate
+      - if: steps.project.outcome == 'success' && !cancelled()
+        id: device-build
+        run: xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Validate bundled privacy reasons
+        if: steps.device-build.outcome == 'success' && !cancelled()
+        run: |
+          set -euo pipefail
+          product="$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Release-iphoneos/KUTANANative.app/PrivacyInfo.xcprivacy' -print -quit)"
+          test -n "$product"
+          plutil -lint "$product"
+          python3 -c 'import plistlib,sys; assert all(plistlib.load(open(p, "rb")) == plistlib.load(open(sys.argv[1], "rb")) for p in sys.argv[2:])' "$product" iOS/KUTANA/Resources/PrivacyInfo.xcprivacy
+      - name: Run focused native navigation, photo, publication and alert checks
+        if: steps.project.outcome == 'success' && !cancelled()
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          xcrun simctl boot "$device" || true
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeTabNavigationUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeAlertRoutingUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testSavedListingShowsCatalogueCardAndOpensItsFullDetail \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication \
+            -resultBundlePath "$RUNNER_TEMP/kutana-stable-catalogue.xcresult" CODE_SIGNING_ALLOWED=NO test
+      - name: Export simulator screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/kutana-stable-catalogue-captures"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/kutana-stable-catalogue.xcresult" --output-path "$RUNNER_TEMP/kutana-stable-catalogue-captures" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kutana-stable-catalogue-captures
+          path: ${{ runner.temp }}/kutana-stable-catalogue-captures
+          if-no-files-found: ignore
+          retention-days: 7

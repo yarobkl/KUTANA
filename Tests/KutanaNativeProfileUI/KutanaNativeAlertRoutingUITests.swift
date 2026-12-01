@@ -5,9 +5,10 @@ final class KutanaNativeAlertRoutingUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaChatLatencyFixture",
-                               "-kutanaNotificationRoutingFixture", "-kutanaChatProfileFixture"]
+                               "-kutanaNotificationRoutingFixture", "-kutanaChatProfileFixture", "-kutanaAccount"]
         app.launch()
-        app.tabBars.buttons["Compte"].tap()
+        // The alert-routing suite starts on Compte. A separate UI test verifies
+        // tab switching; tapping during simulator startup can land at (-1,-1).
         return app
     }
 

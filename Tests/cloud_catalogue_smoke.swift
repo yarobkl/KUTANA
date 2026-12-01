@@ -34,6 +34,7 @@ import UniformTypeIdentifiers
         }, insert: { errSecDuplicateItem })
         precondition(raced == errSecSuccess && attempts == 2)
 
+        try await verifyPublicCatalogueAndCoverCache()
         let old = KutanaCloudSearch(text: "Ancienne")
         let next = KutanaCloudSearch(text: "Nouvelle")
         precondition(!KutanaCatalogueResults.canShow(loaded: old, requested: next, inFixtures: false))
@@ -774,6 +775,85 @@ import UniformTypeIdentifiers
         let reconciled = try await adapter().publish(review, confirmed: true, scope: partialScope)
         precondition(reconciled == review.id)
         KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: partialScope)
+    }
+
+    private static func verifyPublicCatalogueAndCoverCache() async throws {
+        typealias Feedback = KutanaCatalogueReadFeedback
+        precondition(Feedback(hasMatchingSnapshot: false, isRefreshing: true, currentScopeFailed: false) == .loading)
+        precondition(Feedback(hasMatchingSnapshot: false, isRefreshing: false, currentScopeFailed: true) == .unavailable)
+        precondition(Feedback(hasMatchingSnapshot: true, isRefreshing: true, currentScopeFailed: false) == .ready)
+        precondition(Feedback(hasMatchingSnapshot: true, isRefreshing: false, currentScopeFailed: true) == .stale)
+
+        let now = Date(timeIntervalSince1970: 1_000), photoID = UUID()
+        let clock = CoverClock(now)
+        let cache = KutanaPublicListingCoverCache(clock: { clock.time() })
+        let stub = CoverReadStub()
+        let fake = Data([1, 2, 3])
+        let until = now.addingTimeInterval(30)
+        let load: @Sendable () async throws -> KutanaPublicListingCoverCache.Payload? = {
+            await stub.track(photoID)
+            try await Task.sleep(for: .milliseconds(20))
+            return .init(bytes: fake, expiresAt: until)
+        }
+        let beforePhotos = await cache.peek(photoID)
+        precondition(beforePhotos == nil)
+        async let inMarket = cache.read(photoID, using: load)
+        async let inFavorites = cache.read(photoID, using: load)
+        let (market, favorite) = try await (inMarket, inFavorites)
+        precondition(market == fake && favorite == fake)
+        let inBoth = try await cache.read(photoID, using: load)
+        let placeholder = await cache.peek(photoID)
+        let initialReads = await stub.recorded()
+        precondition(inBoth == fake && placeholder == fake && initialReads == [photoID])
+        clock.advance(31)
+        let expiredPreview = await cache.peek(photoID)
+        precondition(expiredPreview == nil)
+        let expired = try await cache.read(photoID, using: load)
+        let refreshes = await stub.recorded()
+        precondition(expired == nil && refreshes == [photoID, photoID])
+
+        let failedID = UUID()
+        do {
+            _ = try await cache.read(failedID) { throw URLError(.notConnectedToInternet) }
+            fatalError("Network errors cannot become a successful empty thumbnail.")
+        } catch is URLError {}
+        let afterReconnect = try await cache.read(failedID) {
+            .init(bytes: fake, expiresAt: now.addingTimeInterval(120))
+        }
+        precondition(afterReconnect == fake)
+        clock.advance(91)
+        let reloaded = try await cache.read(failedID) {
+            .init(bytes: Data([4]), expiresAt: now.addingTimeInterval(200))
+        }
+        precondition(reloaded == Data([4]))
+
+        let queued = (0..<7).map { _ in UUID() }
+        let precache = KutanaPublicListingCoverCache(clock: { clock.time() })
+        let prefetches = CoverReadStub()
+        await precache.prime([queued[0]] + queued) { id in
+            await prefetches.track(id)
+            return .init(bytes: fake, expiresAt: now.addingTimeInterval(200))
+        }
+        for _ in 0..<50 {
+            if await prefetches.recorded().count == 4 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let primed = await prefetches.recorded()
+        precondition(Set(primed) == Set(queued.prefix(4)))
+    }
+
+    private actor CoverReadStub {
+        private var items: [UUID] = []
+        func track(_ id: UUID) { items.append(id) }
+        func recorded() -> [UUID] { items }
+    }
+
+    private final class CoverClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var timestamp: Date
+        init(_ value: Date) { timestamp = value }
+        func time() -> Date { lock.withLock { timestamp } }
+        func advance(_ seconds: TimeInterval) { lock.withLock { timestamp = timestamp.addingTimeInterval(seconds) } }
     }
 
     private actor PublicationAccountSwitch {

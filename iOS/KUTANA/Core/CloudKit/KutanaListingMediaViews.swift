@@ -7,13 +7,13 @@ struct KutanaListingCover: View {
     let id: UUID?
     let icon: String
     let market: Bool
-    @State private var bytes: Data?
+    @State private var loaded: (id: UUID, image: UIImage)?
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: market ? 14 : 10).fill(Color.primary.opacity(0.07))
-            if let bytes, let image = UIImage(data: bytes) {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let loaded, loaded.id == id {
+                Image(uiImage: loaded.image).resizable().scaledToFill()
             } else {
                 Image(systemName: icon)
                     .font(market ? .title3.weight(.medium) : .body.weight(.medium))
@@ -22,11 +22,12 @@ struct KutanaListingCover: View {
         }
         .frame(width: market ? 54 : 38, height: market ? 54 : 38)
         .clipShape(RoundedRectangle(cornerRadius: market ? 14 : 10))
-        .task(id: id) {
-            bytes = nil
+        .task(id: id, priority: .userInitiated) {
             guard let id, let catalogue else { return }
-            let loaded = try? await catalogue.listingCover(id: id)
-            if !Task.isCancelled { bytes = loaded }
+            if loaded?.id != id { loaded = nil }
+            let bytes = try? await catalogue.listingCover(id: id)
+            guard !Task.isCancelled else { return }
+            loaded = bytes.flatMap { UIImage(data: $0) }.map { (id, $0) }
         }
     }
 }
@@ -95,6 +96,7 @@ final class KutanaDetailGalleryModel: ObservableObject {
 struct KutanaPublishedListingGallery: View {
     @ObservedObject var model: KutanaDetailGalleryModel
     let id: UUID
+    let cachedCover: @MainActor () async -> Data?
 
     var body: some View {
         Group {
@@ -102,9 +104,7 @@ struct KutanaPublishedListingGallery: View {
             case .available(let photos):
                 KutanaListingGallery(photos: photos)
             case .loading:
-                ProgressView("Chargement des photos…")
-                    .accessibilityIdentifier("kutana-listing-gallery-loading")
-                    .padding()
+                KutanaGalleryLoadingPlaceholder(id: id, cachedCover: cachedCover)
             case .empty:
                 Label("Aucune photo disponible", systemImage: "photo")
                     .accessibilityIdentifier("kutana-listing-gallery-empty")
@@ -113,6 +113,44 @@ struct KutanaPublishedListingGallery: View {
                 Button("Recharger les photos") { model.retry() }
                     .padding()
             }
+        }
+    }
+}
+
+@MainActor
+private struct KutanaGalleryLoadingPlaceholder: View {
+    let id: UUID
+    let cachedCover: @MainActor () async -> Data?
+    @State private var cover: (id: UUID, image: UIImage)?
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let cover, cover.id == id {
+                Color.black
+                Image(uiImage: cover.image)
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(true)
+            } else {
+                Color.secondary.opacity(0.10)
+                Image(systemName: "photo")
+                    .font(.largeTitle).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(true)
+            }
+            ProgressView("Chargement des photos…")
+                .font(.footnote)
+                .padding(9)
+                .background(.regularMaterial, in: Capsule())
+                .padding(12)
+                .accessibilityIdentifier("kutana-listing-gallery-loading")
+        }
+        .frame(height: 260)
+        .clipped()
+        .task(id: id, priority: .userInitiated) {
+            let bytes = await cachedCover()
+            guard !Task.isCancelled else { return }
+            cover = bytes.flatMap { UIImage(data: $0) }.map { (id, $0) }
         }
     }
 }
