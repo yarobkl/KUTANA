@@ -17,8 +17,12 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         XCTAssertTrue(discuss.isHittable)
         attach("01-discuter-avec-le-vendeur", app)
         discuss.tap()
-        let field = app.descendants(matching: .any)["kutana-chat-compose"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 3), "A server response must not be required to render the conversation.")
+        let field = app.descendants(matching: .any).matching(identifier: "kutana-chat-compose").firstMatch
+        guard field.waitForExistence(timeout: 3) else {
+            attach("ecran-apres-appui", app)
+            XCTFail("Composer absent after tap: \(app.debugDescription)")
+            return
+        }
         XCTAssertTrue(field.isEnabled)
         XCTAssertFalse(app.buttons["kutana-chat-send"].isEnabled)
         XCTAssertFalse(app.buttons["Continuer avec Apple"].exists)

@@ -13,6 +13,7 @@ struct KutanaDirectChatScreen: View {
     let isCurrentProfile: () -> Bool
     @ObservedObject var identity: KutanaDirectChatSession
     var offlineFixture = false
+    var usesExistingNavigation = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
     @State private var activeThread: UUID?
@@ -27,7 +28,10 @@ struct KutanaDirectChatScreen: View {
     private var active: Bool { lifecycle == .active && isCurrentProfile() }
     private var conversation: Bool { activeThread != nil || listing != nil }
     var body: some View {
-        NavigationStack {
+        if usesExistingNavigation { content } else { NavigationStack { content } }
+    }
+
+    private var content: some View {
             Group {
                 if !isCurrentProfile() {
                     ContentUnavailableView("Conversation fermée", systemImage: "lock")
@@ -50,9 +54,11 @@ struct KutanaDirectChatScreen: View {
             .navigationTitle(listing?.title ?? (activeThread == nil ? "Messages" : "Conversation"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fermer", systemImage: "xmark.circle.fill") { dismiss() }
-                        .labelStyle(.iconOnly)
+                if !usesExistingNavigation {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Fermer", systemImage: "xmark.circle.fill") { dismiss() }
+                            .labelStyle(.iconOnly)
+                    }
                 }
                 if listing == nil && activeThread != nil {
                     ToolbarItem(placement: .topBarLeading) {
@@ -81,7 +87,6 @@ struct KutanaDirectChatScreen: View {
             .onChange(of: lifecycle) { _, state in
                 if state != .active { messages = []; threads = [] }
             }
-        }
     }
 
     private struct Refresh: Equatable {
