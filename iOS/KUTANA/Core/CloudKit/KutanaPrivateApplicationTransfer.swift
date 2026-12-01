@@ -8,6 +8,7 @@ actor KutanaPrivateApplicationTransfer {
     enum Rejection: Error, Equatable {
         case notConfirmed, accountUnavailable, wrongAccount, recipientChanged
         case invalidInvitation, invalidSavedRecord, invalidAccess, missingPDF, ownOffer
+        case preparationFailed, saveUnconfirmed
     }
 
     struct Review: Sendable {
@@ -92,15 +93,29 @@ actor KutanaPrivateApplicationTransfer {
             throw Rejection.recipientChanged
         }
 
-        let member = try await container.shareParticipant(forUserRecordID: review.recruiter)
         let db = container.privateCloudDatabase
         let zone = KutanaPrivateCloud.makeZone(kind: .applicationCV, id: review.id)
         let root = KutanaPrivateCloud.makeRoot(kind: .applicationCV, id: review.id, zone: zone)
         let share = KutanaPrivateCloud.makePrivateShare(for: root)
-        try KutanaPrivateCloud.inviteReadOnly(member, expectedID: review.recruiter, ownerID: review.applicant, to: share)
+        do {
+            let member = try await container.shareParticipant(forUserRecordID: review.recruiter)
+            try KutanaPrivateCloud.inviteReadOnly(member, expectedID: review.recruiter, ownerID: review.applicant, to: share)
+        } catch {
+            if let cloud = error as? CKError {
+                Self.log.notice("CV recipient setup CloudKit code: \(cloud.code.rawValue, privacy: .public)")
+            }
+            throw Rejection.preparationFailed
+        }
         try await requireAccount(review.applicant)
-        let savedZone = try await db.save(zone)
-        guard savedZone.zoneID == zone.zoneID else { throw Rejection.invalidSavedRecord }
+        do {
+            let savedZone = try await db.save(zone)
+            guard savedZone.zoneID == zone.zoneID else { throw Rejection.invalidSavedRecord }
+        } catch {
+            if let cloud = error as? CKError {
+                Self.log.notice("CV private zone CloudKit code: \(cloud.code.rawValue, privacy: .public)")
+            }
+            throw Rejection.preparationFailed
+        }
 
         // The validated PDF is written only when needed for CKAsset and removed on every
         // ordinary exit. No name, public locator, CV or listing title goes in share metadata.
@@ -129,7 +144,9 @@ actor KutanaPrivateApplicationTransfer {
             // Read back this exact attempt. Never write another CV after a lost
             // acknowledgement and never retrieve the document bytes to reconcile.
             try Task.checkCancellation()
-            return try await verifyExistingInvitation(review.verification)
+            do { return try await verifyExistingInvitation(review.verification) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw Rejection.saveUnconfirmed }
         }
     }
 

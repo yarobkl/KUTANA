@@ -20,6 +20,9 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         let field = app.textFields["kutana-chat-compose"]
         XCTAssertTrue(field.waitForExistence(timeout: 3), "A server response must not be required to render the conversation.")
         XCTAssertTrue(field.isEnabled)
+        XCTAssertTrue(app.staticTexts["kutana-chat-recipient-role"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["kutana-chat-context-listing"].exists)
+        XCTAssertEqual(app.staticTexts["kutana-chat-recipient-role"].label, "Vendeur de l’annonce")
         XCTAssertFalse(app.buttons["kutana-chat-send"].isEnabled)
         XCTAssertFalse(app.buttons["Continuer avec Apple"].exists)
         XCTAssertFalse(app.staticTexts["Connexion en arrière-plan…"].exists)

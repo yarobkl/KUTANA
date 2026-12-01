@@ -12,11 +12,13 @@ struct KutanaQuickApplication: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var names: [String] = []
     @State private var phone = ""
     @State private var status: String?
     @State private var busy = false
     @State private var sent = false
+    @State private var acknowledgedNewSend = false
     @State private var work: Task<Void, Never>?
     @State private var generation = UUID()
 
@@ -38,6 +40,9 @@ struct KutanaQuickApplication: View {
                 } else if !sent, isCurrent() {
                     Text("Renseigne ton nom et ton prénom dans Compte → Modifier mon profil, puis reviens ici.")
                 }
+                if acknowledgedNewSend {
+                    KutanaApplicationSendIndicator(state: .confirmed)
+                }
                 if let status {
                     Text(status).accessibilityIdentifier("kutana-quick-status")
                 }
@@ -46,9 +51,13 @@ struct KutanaQuickApplication: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if names.count == 2, !sent {
-                    KutanaPrimaryActionButton(busy ? "Envoi en cours…" : "Envoyer ma candidature",
-                                              symbol: busy ? "hourglass" : "paperplane.fill", action: submit)
+                if busy {
+                    KutanaApplicationSendIndicator(state: .sending)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                        .background(.bar)
+                } else if names.count == 2, !sent {
+                    KutanaPrimaryActionButton("Envoyer ma candidature", symbol: "paperplane.fill", action: submit)
                     .disabled(Self.normalizedPhone(phone) == nil || busy || !isCurrent())
                     .accessibilityIdentifier("kutana-quick-send")
                     .padding(.horizontal, 20)
@@ -67,6 +76,7 @@ struct KutanaQuickApplication: View {
             if phase == .background { invalidate() }
             else if phase == .active { loadProfile() }
         }
+        .sensoryFeedback(.success, trigger: acknowledgedNewSend, condition: { _, current in current && !fixture })
         .interactiveDismissDisabled(busy)
     }
 
@@ -104,6 +114,11 @@ struct KutanaQuickApplication: View {
                 guard generation == epoch, isCurrent(), !Task.isCancelled else { return }
                 sent = true
                 phone = ""
+                if !result.alreadySubmitted {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.72)) {
+                        acknowledgedNewSend = true
+                    }
+                }
                 status = result.alreadySubmitted ? "Tu as déjà envoyé une candidature rapide pour cette offre."
                                                  : "Candidature rapide envoyée."
             } catch KutanaSupabaseChatTransport.Failure.requestRejected(404) {

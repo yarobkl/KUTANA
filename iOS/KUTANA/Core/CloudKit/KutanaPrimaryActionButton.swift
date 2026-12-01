@@ -39,3 +39,45 @@ struct KutanaJobApplyButton: View {
         }
     }
 }
+
+/// A ring is indeterminate: it never looks complete until the server confirms.
+struct KutanaApplicationSendIndicator: View {
+    enum State: Equatable { case sending, savingCV, confirmed }
+    let state: State
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spin = false
+    @State private var reveal = false
+
+    var body: some View {
+        let confirmed = state == .confirmed
+        VStack(spacing: 7) {
+            ZStack {
+                Circle().strokeBorder(confirmed ? Color.green : Color.secondary.opacity(0.20),
+                                      lineWidth: 3)
+                if confirmed {
+                    Image(systemName: "checkmark")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.green)
+                        .scaleEffect(reveal || reduceMotion ? 1 : 0.72)
+                } else {
+                    Circle().trim(from: 0, to: 0.72)
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(spin ? 270 : -90))
+                }
+            }
+            .frame(width: 39, height: 39)
+            if !confirmed { Text(state == .savingCV ? "Enregistrement privé du CV…" : "Envoi en cours…").font(.footnote).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(confirmed ? "Envoi confirmé" : (state == .savingCV ? "Enregistrement privé du CV" : "Envoi en cours"))
+        .accessibilityIdentifier(confirmed ? "kutana-application-send-confirmed" : "kutana-application-send-progress")
+        .onAppear {
+            if confirmed {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.67)) { reveal = true }
+            } else if !reduceMotion {
+                withAnimation(.linear(duration: 1.15).repeatForever(autoreverses: false)) { spin = true }
+            }
+        }
+    }
+}

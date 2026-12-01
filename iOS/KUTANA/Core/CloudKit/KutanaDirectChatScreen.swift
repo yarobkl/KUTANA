@@ -7,6 +7,7 @@ struct KutanaDirectChatScreen: View {
     struct Listing {
         let id: UUID
         let title: String
+        let city: String
     }
     let listing: Listing?
     let profileKey: String
@@ -17,6 +18,7 @@ struct KutanaDirectChatScreen: View {
     @Environment(\.scenePhase) private var lifecycle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeThread: UUID?
+    @State private var selectedThreadTitle: String?
     @State private var threads: [Transport.Thread] = []
     @State private var messages: [Transport.Message] = []
     @FocusState private var composing: Bool
@@ -40,6 +42,7 @@ struct KutanaDirectChatScreen: View {
                     ContentUnavailableView("Messagerie privée", systemImage: "bubble.left")
                 } else if conversation {
                     conversationView(identity.session)
+                        .safeAreaInset(edge: .top, spacing: 0) { recipientContext }
                 } else {
                     List {
                         if active {
@@ -53,7 +56,7 @@ struct KutanaDirectChatScreen: View {
                     .refreshable { await load() }
                 }
             }
-            .navigationTitle(listing?.title ?? (activeThread == nil ? "Messages" : "Conversation"))
+            .navigationTitle(conversation ? "Discussion" : "Messages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -65,6 +68,7 @@ struct KutanaDirectChatScreen: View {
                         Button("Messages") {
                             guard !busy else { return }
                             activeThread = nil
+                            selectedThreadTitle = nil
                             messages = []
                             pending = nil
                             awaitedSession = false
@@ -116,9 +120,41 @@ struct KutanaDirectChatScreen: View {
                 Button(thread.title ?? "Conversation") {
                     messages = []
                     activeThread = thread.id
+                    selectedThreadTitle = thread.title
                 }
             }
         }
+    }
+
+    private var recipientContext: some View {
+        let threadTitle = selectedThreadTitle ?? threads.first(where: { $0.id == activeThread })?.title
+        let title = listing?.title ?? threadTitle
+        let city = listing?.city.trimmingCharacters(in: .whitespacesAndNewlines)
+        let role = listing == nil ? "Contact de l’annonce" : "Vendeur de l’annonce"
+        return HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(role).font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("kutana-chat-recipient-role")
+                if let title, !title.isEmpty {
+                    Text("Annonce : \(title)")
+                        .font(.footnote)
+                        .accessibilityIdentifier("kutana-chat-context-listing")
+                }
+                if let city, !city.isEmpty {
+                    Text(city).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
     }
 
     private func conversationView(_ session: Transport.Session?) -> some View {

@@ -314,7 +314,7 @@ struct KutanaCloudPreview: View {
         #if KUTANA_NATIVE_CANDIDATE
         .sheet(item: $privateSheet) { privateSheetView($0) }
         .fullScreenCover(item: $chatDestination) { destination in
-            KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title) },
+            KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title, city: $0.city) },
                 profileKey: destination.profile,
                 isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
                 identity: destination.session, offlineFixture: chatLatencyFixture)

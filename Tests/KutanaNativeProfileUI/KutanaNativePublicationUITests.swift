@@ -335,6 +335,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(element("kutana-quick-status", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("kutana-quick-status", in: app).label.contains("aucune candidature envoyée"))
+        XCTAssertFalse(element("kutana-application-send-confirmed", in: app).exists)
     }
 
     private func captureApplication(_ name: String, _ app: XCUIApplication) {

@@ -36,6 +36,7 @@ struct KutanaApplicationSenderSheet: View {
     @State private var importing = false
     @State private var confirmation = false
     @State private var busy = false
+    @State private var savingCV = false
     @State private var localPDF: KutanaApplicationPDF?
     @State private var review: KutanaPrivateApplicationTransfer.Review?
     @State private var checkingRecruiter = false
@@ -111,7 +112,8 @@ struct KutanaApplicationSenderSheet: View {
                     }
                 }
 
-                if busy { Section { ProgressView(checkingRecruiter ? "Vérification du recruteur…" : "Traitement en cours…") } }
+                if savingCV { Section { KutanaApplicationSendIndicator(state: .savingCV) } }
+                else if busy { Section { ProgressView(checkingRecruiter ? "Vérification du recruteur…" : "Traitement en cours…") } }
                 if let message {
                     Section {
                         Text(message).foregroundStyle(.secondary)
@@ -303,29 +305,46 @@ struct KutanaApplicationSenderSheet: View {
         #endif
         guard !busy, !confirmationUnavailable, let transfer, let review, review.jobID == jobID else { return }
         busy = true
+        savingCV = true
         message = nil
         let token = generation
         task = Task { @MainActor in
             defer {
-                if generation == token { busy = false; task = nil; self.review = nil; localPDF = nil }
+                if generation == token { busy = false; savingCV = false; task = nil }
             }
             do {
                 let receipt = try await transfer.prepareInvitation(for: review, confirmed: true)
                 try Task.checkCancellation()
                 guard generation == token, hasCurrentAppleSession, receipt.jobID == jobID else { return }
                 invitation = receipt
+                self.review = nil
+                localPDF = nil
                 // Success only means CloudKit saved the private document. Let the
                 // applicant choose the channel; do not claim delivery here.
                 if let url = try? await transfer.privateSharingURL(for: receipt),
                    generation == token, hasCurrentAppleSession {
                     offerReview = SharePreview(url: url)
                 }
+            } catch KutanaPrivateApplicationTransfer.Rejection.saveUnconfirmed {
+                guard generation == token, hasCurrentAppleSession else { return }
+                // A write might already have succeeded. Check only this exact attempt.
+                confirmationUnavailable = true
+                pendingCheck = review.verification
+                self.review = nil
+                localPDF = nil
+                message = "iCloud n’a pas confirmé l’enregistrement. Aucun envoi n’a eu lieu. Vérifie l’enregistrement avant de réessayer."
+            } catch is CancellationError {
+                // Never promote cancellation to a confirmation.
             } catch {
-                if generation == token && hasCurrentAppleSession {
-                    // CloudKit might have saved even if the response was ambiguous.
-                    confirmationUnavailable = true
-                    pendingCheck = review.verification
-                    message = "iCloud n’a pas confirmé l’enregistrement. Aucun envoi n’a eu lieu. Vérifie l’enregistrement avant de réessayer."
+                guard generation == token, hasCurrentAppleSession else { return }
+                // The record write had not begun. Keep the same review and PDF
+                // for an explicit retry; the attempt identifier is unchanged.
+                if (error as? KutanaPrivateApplicationTransfer.Rejection) == .recipientChanged {
+                    self.review = nil
+                    canRetryRecruiter = true
+                    message = "Le recruteur de cette offre a changé. Vérifie-le à nouveau avant d’envoyer ton CV."
+                } else {
+                    message = "Le partage privé iCloud n’a pas pu être préparé. Ton PDF reste sélectionné ; tu peux réessayer. Aucun CV n’a été envoyé."
                 }
             }
         }
@@ -377,6 +396,7 @@ struct KutanaApplicationSenderSheet: View {
         task?.cancel()
         task = nil
         busy = false
+        savingCV = false
         importing = false
         confirmation = false
         checkingRecruiter = false
