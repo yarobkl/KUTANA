@@ -1,5 +1,6 @@
 name: KUTANA unique view and favorite QA
 on:
+  workflow_dispatch:
   push:
     branches: [fix/kutana-unique-engagement-20261201]
 permissions:
