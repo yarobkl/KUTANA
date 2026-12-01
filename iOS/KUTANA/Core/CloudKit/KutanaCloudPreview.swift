@@ -3,6 +3,9 @@ import SwiftUI
 import AuthenticationServices
 import CloudKit
 import os
+#if targetEnvironment(simulator)
+import Darwin
+#endif
 
 /// Development catalogue. No legacy backend, private data or demo records
 /// are loaded. Publication and invitations remain disconnected from this UI.
@@ -19,9 +22,6 @@ struct KutanaCloudPreview: View {
     @State private var fixtureSignedIn = false
     @State private var fixtureListingPendingID: UUID?
     @State private var fixtureJobPendingID: UUID?
-    // XCUITest must have time to snapshot both indeterminate states on slow
-    // hosted simulators. Only the synthetic send/check closures use this delay.
-    private static let publicationFixtureDelay: Duration = .seconds(10)
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
@@ -274,14 +274,41 @@ struct KutanaCloudPreview: View {
         return KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
             try verifyJobFixture(review)
             if delayed {
-                try await Task.sleep(for: Self.publicationFixtureDelay)
+                try await Self.waitForPublicationFixture("sending")
                 fixtureJobPendingID = review.id
                 throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
             }
         }, check: { id, _ in
-            try await Task.sleep(for: Self.publicationFixtureDelay)
+            if delayed { try await Self.waitForPublicationFixture("checking") }
             return delayed && id == fixtureJobPendingID ? .published : .unresolved
         })
+    }
+
+    // A simulator-only fixture, reached only by the synthetic catalogue.
+    // Wait for XCTest to assert the UI state instead of racing its AX snapshot.
+    private static func waitForPublicationFixture(_ stage: String) async throws {
+        #if targetEnvironment(simulator)
+        guard let raw = ProcessInfo.processInfo.environment["KUTANA_QA_PUBLICATION_GATE"],
+              let gate = UUID(uuidString: raw) else { throw CocoaError(.fileReadUnknown) }
+        let name = "fr.yaroconsulting.kutana.qa.publication.\(gate.uuidString).\(stage)"
+        var subscription: Int32 = -1
+        guard name.withCString({ notify_register_check($0, &subscription) }) == 0 else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { _ = notify_cancel(subscription) }
+        var signal: Int32 = 0
+        // Darwin intentionally reports the first check as positive.
+        guard notify_check(subscription, &signal) == 0 else { throw CocoaError(.fileReadUnknown) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(90))
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            guard notify_check(subscription, &signal) == 0 else { throw CocoaError(.fileReadUnknown) }
+            if signal != 0 { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #endif
+        throw CocoaError(.fileReadUnknown)
     }
 
     private func verifyJobFixture(_ review: KutanaCloudPublication.Review) throws {

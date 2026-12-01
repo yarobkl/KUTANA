@@ -1,11 +1,18 @@
 import XCTest
+import Darwin
 
 final class KutanaNativePublicationUITests: XCTestCase {
+    private var publicationGateID = ""
+
     private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false, applicationFixture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
-        if delayed { app.launchArguments += ["-kutanaPublicationDelayed"] }
+        if delayed {
+            publicationGateID = UUID().uuidString
+            app.launchEnvironment["KUTANA_QA_PUBLICATION_GATE"] = publicationGateID
+            app.launchArguments += ["-kutanaPublicationDelayed"]
+        }
         if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
         if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
         if ownListing { app.launchArguments += ["-kutanaOwnListingFixture"] }
@@ -87,6 +94,12 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertFalse(element("kutana-listing-published", in: app).exists)
     }
 
+    private func releasePublicationGate(_ stage: String) {
+        XCTAssertFalse(publicationGateID.isEmpty)
+        let signal = "fr.yaroconsulting.kutana.qa.publication.\(publicationGateID).\(stage)"
+        XCTAssertEqual(signal.withCString { notify_post($0) }, 0)
+    }
+
     private func enter(_ text: String, at id: String, in app: XCUIApplication) {
         let item = element(id, in: app)
         tap(item, in: app, scroll: true)
@@ -137,13 +150,17 @@ final class KutanaNativePublicationUITests: XCTestCase {
         enter("AB", at: "kutana-job-company", in: app)
         enter("une semaine sur deux", at: "kutana-job-rhythm", in: app)
         enter("Poste RH.", at: "kutana-job-description", in: app)
-        tap(app.buttons["kutana-post-job"], in: app, scroll: true)
+        let publish = app.buttons["kutana-post-job"]
+        assertPublishPill(publish, in: app)
+        tap(publish, in: app)
         assertPublicationProgress("sending", in: app)
+        releasePublicationGate("sending")
         XCTAssertTrue(element("kutana-publication-pending", in: app).waitForExistence(timeout: 18))
         XCTAssertFalse(element("kutana-job-published", in: app).exists)
         XCTAssertFalse(app.buttons["kutana-post-job"].exists)
         tap(app.buttons["kutana-check-publication"], in: app, scroll: true)
         assertPublicationProgress("checking", in: app)
+        releasePublicationGate("checking")
         XCTAssertTrue(element("kutana-job-published", in: app).waitForExistence(timeout: 18))
         XCTAssertFalse(element("kutana-publication-pending", in: app).exists)
     }
