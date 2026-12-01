@@ -59,3 +59,12 @@ test("expired session cannot resolve listings; denied threads stay indistinguish
   assert.equal((await h(request({action:"open_listing",reference:listing},secret))).status,401);
   assert.equal((await h(request({action:"messages",reference:listing},secret))).status,404);
 });
+
+test("receipt route sends only a verified action and exact thread and anchor to the private database",async()=>{
+  const h=gateway({apiToken:"test-api-123",rpc:async(_,args)=>{
+    assert.equal(args.p_action,"read");assert.equal(args.p_reference,listing);
+    assert.equal(args.p_id,message);assert.equal(args.p_peer,undefined);return true;
+  }});
+  assert.equal((await h(request({action:"read",reference:listing,id:message,peer:"_forged"},secret))).status,200);
+  assert.equal((await h(request({action:"read",reference:listing},secret))).status,400);
+});

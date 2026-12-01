@@ -45,6 +45,7 @@ struct KutanaCloudPreview: View {
         #endif
     }
     @State private var directChat: KutanaDirectChatSession?
+    @Environment(\.scenePhase) private var chatScenePhase
     @State private var jobPublisher: JobPublisher?
     private struct JobPublisher: Identifiable { let id: String }
     private struct ListingSellerKey: Hashable {
@@ -261,10 +262,13 @@ struct KutanaCloudPreview: View {
                 isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
                 identity: destination.session, offlineFixture: chatLatencyFixture)
         }
-        .task(id: appleSession.profileKey) {
-            guard let profile = appleSession.profileKey, signedIn(as: profile),
-                  let session = prepareDirectChat() else { return }
-            await session.restore(profileKey: profile)
+        .task(id: chatScenePhase == .active ? appleSession.profileKey : nil) {
+            guard chatScenePhase == .active, let profile = appleSession.profileKey,
+                  signedIn(as: profile), let session = prepareDirectChat() else { return }
+            while !Task.isCancelled, signedIn(as: profile), chatScenePhase == .active {
+                await session.acknowledgeDelivery(profileKey: profile)
+                do { try await Task.sleep(for: .seconds(25)) } catch { return }
+            }
         }
         .task(id: appleSession.state) {
             if let key = appleSession.profileKey,
