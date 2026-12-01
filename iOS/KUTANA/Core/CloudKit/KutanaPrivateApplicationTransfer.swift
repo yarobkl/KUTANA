@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import os
 
 /// CVs live only in a candidate's per-application private CloudKit zone.
 /// The sole non-owner participant is the verified job creator (read-only).
@@ -16,6 +17,9 @@ actor KutanaPrivateApplicationTransfer {
         let recruiter: CKRecord.ID
         fileprivate let pdf: KutanaApplicationPDF
         var pageCount: Int { pdf.pageCount }
+        var verification: Verification {
+            .init(id: id, jobID: jobID, applicant: applicant, recruiter: recruiter, pageCount: pageCount)
+        }
 
         fileprivate init(jobID: UUID, applicant: CKRecord.ID, recruiter: CKRecord.ID,
                          pdf: KutanaApplicationPDF) {
@@ -26,6 +30,16 @@ actor KutanaPrivateApplicationTransfer {
             self.pdf = pdf
         }
     }
+
+    struct Verification: Sendable {
+        fileprivate let id: UUID
+        fileprivate let jobID: UUID
+        fileprivate let applicant: CKRecord.ID
+        fileprivate let recruiter: CKRecord.ID
+        fileprivate let pageCount: Int
+    }
+
+    private static let log = Logger(subsystem: "fr.yaroconsulting.kutana", category: "application-transfer")
 
     /// Acknowledges a verified CloudKit save, not that a recruiter was notified.
     struct PendingInvitation: Sendable {
@@ -99,19 +113,57 @@ actor KutanaPrivateApplicationTransfer {
         // Pin the account again after the asynchronous zone operation.
         try await requireAccount(review.applicant)
         try Task.checkCancellation()
-        let update = try await db.modifyRecords(saving: [root, share], deleting: [],
-                                                savePolicy: .ifServerRecordUnchanged, atomically: true)
-        guard let savedRoot = try update.saveResults[root.recordID]?.get(),
-              let savedShare = try update.saveResults[share.recordID]?.get() as? CKShare,
-              savedRoot.recordID == root.recordID, savedShare.recordID == share.recordID,
-              savedShare.recordID.zoneID == savedRoot.recordID.zoneID,
-              savedRoot.creatorUserRecordID == review.applicant, savedRoot[Field.cv] is CKAsset,
-              savedRoot[Field.jobID] as? String == review.jobID.uuidString.lowercased(),
-              savedShare.url != nil else { throw Rejection.invalidSavedRecord }
-        try Self.verifyShare(savedShare, applicant: review.applicant, recruiter: review.recruiter, acceptedOnly: false)
-        try await requireAccount(review.applicant)
-        return PendingInvitation(applicationID: review.id, jobID: review.jobID, applicant: review.applicant,
-                                 recruiter: review.recruiter, shareID: savedShare.recordID)
+        do {
+            let update = try await db.modifyRecords(saving: [root, share], deleting: [],
+                                                    savePolicy: .ifServerRecordUnchanged, atomically: true)
+            guard let savedRoot = try update.saveResults[root.recordID]?.get(),
+                  let savedShare = try update.saveResults[share.recordID]?.get() as? CKShare,
+                  savedShare.recordID == share.recordID,
+                  savedRoot[Field.cv] is CKAsset else { throw Rejection.invalidSavedRecord }
+            return try await verifiedInvitation(root: savedRoot, share: savedShare,
+                                                expectedRoot: root.recordID, check: review.verification)
+        } catch {
+            if let cloud = error as? CKError {
+                Self.log.notice("CV private save CloudKit code: \(cloud.code.rawValue, privacy: .public)")
+            }
+            // Read back this exact attempt. Never write another CV after a lost
+            // acknowledgement and never retrieve the document bytes to reconcile.
+            try Task.checkCancellation()
+            return try await verifyExistingInvitation(review.verification)
+        }
+    }
+
+    func verifyExistingInvitation(_ check: Verification) async throws -> PendingInvitation {
+        try await requireAccount(check.applicant)
+        guard try await catalogue.verifiedContactRecipient(id: check.jobID, subject: .job) == check.recruiter else {
+            throw Rejection.recipientChanged
+        }
+        try await requireAccount(check.applicant)
+        let zone = KutanaPrivateCloud.makeZone(kind: .applicationCV, id: check.id)
+        let id = CKRecord.ID(recordName: check.id.uuidString.lowercased(), zoneID: zone.zoneID)
+        let db = container.privateCloudDatabase
+        let data = try await db.records(for: [id], desiredKeys: [Field.jobID, Field.pageCount])
+        guard let root = try data[id]?.get(),
+              let shareID = root.share?.recordID, shareID.zoneID == id.zoneID,
+              let share = try await db.record(for: shareID) as? CKShare, share.recordID == shareID else {
+            throw Rejection.invalidSavedRecord
+        }
+        return try await verifiedInvitation(root: root, share: share, expectedRoot: id, check: check)
+    }
+
+    private func verifiedInvitation(root: CKRecord, share: CKShare, expectedRoot: CKRecord.ID,
+                                    check: Verification) async throws -> PendingInvitation {
+        guard root.recordID == expectedRoot, root.recordType == KutanaPrivateCloud.Kind.applicationCV.rawValue,
+              share.recordID.zoneID == root.recordID.zoneID, root.share?.recordID == share.recordID,
+              root.creatorUserRecordID == check.applicant,
+              root[Field.jobID] as? String == check.jobID.uuidString.lowercased(),
+              (root[Field.pageCount] as? NSNumber)?.intValue == check.pageCount,
+              share.url != nil else { throw Rejection.invalidSavedRecord }
+        try Self.verifyShare(share, applicant: check.applicant, recruiter: check.recruiter, acceptedOnly: false)
+        try await requireAccount(check.applicant)
+        try Task.checkCancellation()
+        return PendingInvitation(applicationID: check.id, jobID: check.jobID, applicant: check.applicant,
+                                 recruiter: check.recruiter, shareID: share.recordID)
     }
 
     /// Re-check the account and current private ACL immediately before giving the system
@@ -340,3 +392,4 @@ actor KutanaPrivateApplicationTransfer {
         return try KutanaApplicationPDF(bytes: data)
     }
 }
+

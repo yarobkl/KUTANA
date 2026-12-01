@@ -47,6 +47,16 @@ struct KutanaApplicationSenderSheet: View {
     @State private var generation = UUID()
     @State private var confirmationUnavailable = false
     @State private var closedForAccount = false
+    @State private var pendingCheck: KutanaPrivateApplicationTransfer.Verification?
+    @State private var syntheticReady = false
+
+    private var sendFixture: Bool {
+        #if targetEnvironment(simulator)
+        useSyntheticPDF && ProcessInfo.processInfo.arguments.contains("-kutanaApplicationSendUITest")
+        #else
+        false
+        #endif
+    }
 
     private struct SharePreview: Identifiable {
         let id = UUID()
@@ -79,11 +89,7 @@ struct KutanaApplicationSenderSheet: View {
                             .disabled(busy)
                             .accessibilityIdentifier("kutana-application-import-cv")
 
-                            if review != nil {
-                                Button("Confirmer la candidature") { confirmation = true }
-                                    .disabled(busy)
-                                    .accessibilityIdentifier("kutana-application-confirm")
-                            } else if localPDF != nil && canRetryRecruiter {
+                            if localPDF != nil && canRetryRecruiter {
                                 Button("Revérifier le recruteur", action: retryRecruiter)
                                     .disabled(busy)
                                     .accessibilityIdentifier("kutana-application-retry-recruiter")
@@ -113,6 +119,27 @@ struct KutanaApplicationSenderSheet: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !closedForAccount, localPDF != nil, invitation == nil, !confirmationUnavailable,
+                   review != nil || syntheticReady || busy {
+                    Button { confirmation = true } label: {
+                        Label("Envoyer ma candidature", systemImage: "paperplane.fill")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy || (review == nil && !syntheticReady))
+                    .accessibilityIdentifier("kutana-application-confirm")
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(.bar)
+                } else if pendingCheck != nil && !closedForAccount {
+                    Button("Vérifier l’enregistrement", action: checkSavedCV)
+                        .disabled(busy)
+                        .accessibilityIdentifier("kutana-application-recheck-save")
+                        .padding()
+                }
+            }
             .navigationTitle("Postuler")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -125,10 +152,10 @@ struct KutanaApplicationSenderSheet: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf],
                       allowsMultipleSelection: false, onCompletion: handleFile)
         .confirmationDialog("Confirmer ce CV pour cette offre ?", isPresented: $confirmation, titleVisibility: .visible) {
-            Button("Enregistrer le CV privé") { saveConfirmed() }
+            Button("Préparer l’envoi privé") { saveConfirmed() }
             Button("Annuler", role: .cancel) {}
         } message: {
-            Text("Après l’enregistrement, partage l’invitation avec le recruteur. Rien ne sera envoyé automatiquement.")
+            Text("Après la préparation du CV privé, choisis comment transmettre l’invitation au recruteur.")
         }
         .sheet(item: $offerReview) { item in ActivitySheet(url: item.url) }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in invalidateAccount() }
@@ -201,6 +228,7 @@ struct KutanaApplicationSenderSheet: View {
         }
         localPDF = nil
         review = nil
+        syntheticReady = false
         canRetryRecruiter = false
         busy = true
         message = nil
@@ -246,6 +274,7 @@ struct KutanaApplicationSenderSheet: View {
         do {
             #if targetEnvironment(simulator)
             if useSyntheticPDF {
+                if sendFixture { syntheticReady = true; return }
                 let fixtureIdentity = CKRecord.ID(recordName: "synthetic-application-account")
                 try KutanaPrivateApplicationTransfer.validateAccountAndRecipient(applicant: fixtureIdentity, recruiter: fixtureIdentity)
                 return
@@ -267,6 +296,14 @@ struct KutanaApplicationSenderSheet: View {
 
     @MainActor private func saveConfirmed() {
         guard hasCurrentAppleSession else { invalidateAccount(); return }
+        #if targetEnvironment(simulator)
+        if sendFixture && syntheticReady {
+            syntheticReady = false
+            localPDF = nil
+            message = "Simulation : aucun CV n’a été envoyé."
+            return
+        }
+        #endif
         guard !busy, !confirmationUnavailable, let transfer, let review, review.jobID == jobID else { return }
         busy = true
         message = nil
@@ -280,12 +317,39 @@ struct KutanaApplicationSenderSheet: View {
                 try Task.checkCancellation()
                 guard generation == token, hasCurrentAppleSession, receipt.jobID == jobID else { return }
                 invitation = receipt
+                // Success only means CloudKit saved the private document. Let the
+                // applicant choose the channel; do not claim delivery here.
+                if let url = try? await transfer.privateSharingURL(for: receipt),
+                   generation == token, hasCurrentAppleSession {
+                    offerReview = SharePreview(url: url)
+                }
             } catch {
                 if generation == token && hasCurrentAppleSession {
                     // CloudKit might have saved even if the response was ambiguous.
                     confirmationUnavailable = true
-                    message = "Enregistrement non confirmé. Aucune invitation n’a été envoyée. Ne le relance pas depuis cette fiche."
+                    pendingCheck = review.verification
+                    message = "iCloud n’a pas confirmé l’enregistrement. Aucun envoi n’a eu lieu. Vérifie l’enregistrement avant de réessayer."
                 }
+            }
+        }
+    }
+
+    @MainActor private func checkSavedCV() {
+        guard hasCurrentAppleSession, !busy, let transfer, let pendingCheck else { return }
+        busy = true
+        let token = generation
+        task = Task { @MainActor in
+            defer { if generation == token { busy = false; task = nil } }
+            do {
+                let receipt = try await transfer.verifyExistingInvitation(pendingCheck)
+                guard generation == token, hasCurrentAppleSession else { return }
+                self.pendingCheck = nil
+                confirmationUnavailable = false
+                invitation = receipt
+                message = nil
+            } catch {
+                guard generation == token, hasCurrentAppleSession else { return }
+                message = "L’enregistrement reste non confirmé. Aucun envoi n’a eu lieu."
             }
         }
     }
@@ -319,6 +383,7 @@ struct KutanaApplicationSenderSheet: View {
         importing = false
         confirmation = false
         checkingRecruiter = false
+        syntheticReady = false
         canRetryRecruiter = false
         localPDF = nil
         review = nil
@@ -327,6 +392,7 @@ struct KutanaApplicationSenderSheet: View {
     @MainActor private func clearAll() {
         clearDraft()
         invitation = nil
+        pendingCheck = nil
         offerReview = nil
     }
 
@@ -422,3 +488,4 @@ struct KutanaApplicationSenderSheet: View {
         func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
     }
 }
+
