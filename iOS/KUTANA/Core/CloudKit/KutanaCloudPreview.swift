@@ -11,8 +11,13 @@ struct KutanaCloudPreview: View {
     @State private var jobs: [JobRecord] = []
     @State private var listings: [ListingRecord] = []
     @State private var status = "Vérification du compte iCloud…"
-    @State private var jobState = CatalogueState.loading
-    @State private var marketState = CatalogueState.loading
+    @State private var jobLoaded = false
+    @State private var marketLoaded = false
+    @State private var jobFailureScope: KutanaCloudSearch?
+    @State private var marketFailureScope: KutanaCloudSearch?
+    @State private var hasVisitedJobs = false
+    @State private var hasVisitedMarket = false
+    @State private var hasVisitedFavorites = false
     @State private var jobSearch = ""
     @State private var marketSearch = ""
     @State private var showListingComposer = false
@@ -217,8 +222,10 @@ struct KutanaCloudPreview: View {
     @State private var checkedFavoriteJobs: Set<String> = []
     @State private var checkedFavoriteListings: Set<String> = []
     @State private var bookmarkLoadError = false
-    @State private var bookmarkLoading = true
+    @State private var bookmarkLoading = false
+    @State private var bookmarkRevision = UUID()
     @State private var tab: Tab
+    private static let liveCatalogue = KutanaCloudCatalogue()
     private let catalogue: KutanaCloudCatalogue?
     private let identity: KutanaCloudIdentity?
     private enum Tab: Hashable { case jobs, market, favorites, account }
@@ -239,7 +246,7 @@ struct KutanaCloudPreview: View {
             return
         }
         #endif
-        catalogue = KutanaCloudCatalogue()
+        catalogue = Self.liveCatalogue
         identity = KutanaCloudIdentity()
         #if KUTANA_NATIVE_CANDIDATE
         _tab = State(initialValue: .market)
@@ -345,7 +352,26 @@ struct KutanaCloudPreview: View {
     private var jobSearchScope: KutanaCloudSearch { .init(text: jobSearch, filter: contract) }
     private var marketSearchScope: KutanaCloudSearch { .init(text: marketSearch, filter: category) }
 
-    private enum CatalogueState: Equatable { case loading, ready, unavailable }
+    private var jobReadFeedback: KutanaCatalogueReadFeedback {
+        .init(hasMatchingSnapshot: jobLoaded && (catalogue == nil || jobScope == jobSearchScope),
+              isRefreshing: jobLoading, currentScopeFailed: jobFailureScope == jobSearchScope)
+    }
+
+    private var marketReadFeedback: KutanaCatalogueReadFeedback {
+        .init(hasMatchingSnapshot: marketLoaded && (catalogue == nil || marketScope == marketSearchScope),
+              isRefreshing: marketLoading, currentScopeFailed: marketFailureScope == marketSearchScope)
+    }
+
+    private struct CatalogueWake: Equatable {
+        let visited: Bool
+        let scope: KutanaCloudSearch
+    }
+
+    private struct FavoritesWake: Equatable {
+        let visited: Bool
+        let jobs: String
+        let listings: String
+    }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -364,6 +390,24 @@ struct KutanaCloudPreview: View {
             #endif
         }
         .sheet(item: $contactSheet) { item in KutanaContactSheet(target: item.target) }
+        // Catalogue work belongs to the stable screen, not an ephemeral tab subtree.
+        .task(id: CatalogueWake(visited: hasVisitedJobs, scope: jobSearchScope)) {
+            guard hasVisitedJobs, needsLoad(ready: jobLoaded, loaded: jobScope, wanted: jobSearchScope) else { return }
+            if jobSearchScope != .init() {
+                do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+            }
+            await loadJobs()
+        }
+        .task(id: CatalogueWake(visited: hasVisitedMarket, scope: marketSearchScope)) {
+            guard hasVisitedMarket, needsLoad(ready: marketLoaded, loaded: marketScope, wanted: marketSearchScope) else { return }
+            if marketSearchScope != .init() {
+                do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+            }
+            await loadListings()
+        }
+        .task(id: FavoritesWake(visited: hasVisitedFavorites, jobs: savedJobs, listings: savedListings)) {
+            if hasVisitedFavorites { await reloadBookmarks() }
+        }
         .task { await refreshIdentity() }
         .task { if identity != nil { await appleSession.restore() } }
         #if KUTANA_NATIVE_CANDIDATE
@@ -534,7 +578,8 @@ struct KutanaCloudPreview: View {
                     $0.contract_type == (contract ?? $0.contract_type)
                         && KutanaCatalogueResults.matches(jobSearch, values: [$0.title, $0.company, $0.city, $0.contract_type])
                 }
-                if jobState == .ready && KutanaCatalogueResults.canShow(loaded: jobScope, requested: jobSearchScope, inFixtures: catalogue == nil) && !visible.isEmpty {
+                let feedback = jobReadFeedback
+                if (feedback == .ready || feedback == .stale) && !visible.isEmpty {
                     Section("Offres récentes") {
                         ForEach(visible) { job in
                             HStack(spacing: 6) {
@@ -547,9 +592,12 @@ struct KutanaCloudPreview: View {
                         }
                     }
                 } else {
-                    catalogueStatus(catalogue != nil && jobScope != jobSearchScope ? .loading : jobState, hasMore: jobCursor != nil, filtered: !jobSearch.isEmpty || contract != nil,
+                    catalogueStatus(feedback, hasMore: jobCursor != nil && jobScope == jobSearchScope, filtered: !jobSearch.isEmpty || contract != nil,
                                     emptyTitle: "Aucune offre pour le moment", icon: "briefcase",
                                     retry: { await loadJobs() })
+                }
+                if feedback == .stale && !visible.isEmpty {
+                    staleCatalogue { await loadJobs() }
                 }
                 if jobCursor != nil && jobScope == jobSearchScope {
                     moreResults(isLoading: jobLoading, hasError: jobPageError) {
@@ -600,14 +648,7 @@ struct KutanaCloudPreview: View {
             }
             #endif
             .refreshable { await loadJobs() }
-            .task(id: [jobSearch, contract ?? ""]) {
-                if catalogue == nil {
-                    if jobState == .loading { await loadJobs() }
-                } else if jobScope != jobSearchScope || jobState == .loading {
-                    do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
-                    await loadJobs()
-                }
-            }
+            .onAppear { hasVisitedJobs = true }
         }
     }
 
@@ -618,11 +659,14 @@ struct KutanaCloudPreview: View {
                     catalogueControls(items: ListingCategories.all, selection: $category,
                                       subtitle: "Acheter et vendre au Congo", market: true)
                 }
+                let now = Date.now
                 let visible = listings.filter {
+                    ($0.expires_at.map { $0 > now } ?? (catalogue == nil)) &&
                     $0.category == (category ?? $0.category)
                         && KutanaCatalogueResults.matches(marketSearch, values: [$0.title, $0.category, $0.city])
                 }
-                if marketState == .ready && KutanaCatalogueResults.canShow(loaded: marketScope, requested: marketSearchScope, inFixtures: catalogue == nil) && !visible.isEmpty {
+                let feedback = marketReadFeedback
+                if (feedback == .ready || feedback == .stale) && !visible.isEmpty {
                     Section("Annonces récentes") {
                         ForEach(visible) { item in
                             HStack(spacing: 6) {
@@ -635,9 +679,12 @@ struct KutanaCloudPreview: View {
                         }
                     }
                 } else {
-                    catalogueStatus(catalogue != nil && marketScope != marketSearchScope ? .loading : marketState, hasMore: marketCursor != nil, filtered: !marketSearch.isEmpty || category != nil,
+                    catalogueStatus(feedback, hasMore: marketCursor != nil && marketScope == marketSearchScope, filtered: !marketSearch.isEmpty || category != nil,
                                     emptyTitle: "Aucune annonce pour le moment", icon: "tag",
                                     retry: { await loadListings() })
+                }
+                if feedback == .stale && !visible.isEmpty {
+                    staleCatalogue { await loadListings() }
                 }
                 if marketCursor != nil && marketScope == marketSearchScope {
                     moreResults(isLoading: marketLoading, hasError: marketPageError) {
@@ -675,14 +722,7 @@ struct KutanaCloudPreview: View {
                 #endif
             }
             .refreshable { await loadListings() }
-            .task(id: [marketSearch, category ?? ""]) {
-                if catalogue == nil {
-                    if marketState == .loading { await loadListings() }
-                } else if marketScope != marketSearchScope || marketState == .loading {
-                    do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
-                    await loadListings()
-                }
-            }
+            .onAppear { hasVisitedMarket = true }
         }
     }
 
@@ -874,9 +914,10 @@ struct KutanaCloudPreview: View {
 
     private var favoriteListings: [ListingRecord] {
         let saved = bookmarkIDs(savedListings)
+        let now = Date.now
         return KutanaCatalogueResults.merge(savedListingRows, with: listings.filter {
             !checkedFavoriteListings.contains($0.id.uuidString)
-        }).filter { saved.contains($0.id.uuidString) }
+        }).filter { saved.contains($0.id.uuidString) && ($0.expires_at.map { $0 > now } ?? (catalogue == nil)) }
     }
 
     private var favoritesTab: some View {
@@ -913,7 +954,7 @@ struct KutanaCloudPreview: View {
             .navigationTitle("Favoris")
             .navigationDestination(item: $favoriteDetail, destination: favoriteDestination)
             .refreshable { await reloadBookmarks() }
-            .task(id: [savedJobs, savedListings]) { await reloadBookmarks() }
+            .onAppear { hasVisitedFavorites = true }
         }
     }
 
@@ -922,7 +963,9 @@ struct KutanaCloudPreview: View {
             Label("Impossible de rafraîchir les favoris pour le moment.", systemImage: "arrow.clockwise")
                 .font(.footnote).foregroundStyle(.secondary)
         } else if missing > 0 {
-            if bookmarkLoading {
+            let checked = checkedFavoriteJobs.isSuperset(of: bookmarkIDs(savedJobs))
+                && checkedFavoriteListings.isSuperset(of: bookmarkIDs(savedListings))
+            if bookmarkLoading || !checked {
                 ProgressView("Chargement des favoris…")
             } else {
                 Label(missing == total ? "Aucun de tes favoris n’est disponible pour le moment."
@@ -1718,12 +1761,12 @@ struct KutanaCloudPreview: View {
     }
 
     @ViewBuilder
-    private func catalogueStatus(_ state: CatalogueState, hasMore: Bool, filtered: Bool, emptyTitle: String, icon: String,
+    private func catalogueStatus(_ state: KutanaCatalogueReadFeedback, hasMore: Bool, filtered: Bool, emptyTitle: String, icon: String,
                                  retry: @escaping @MainActor () async -> Void) -> some View {
         switch state {
         case .loading:
             ProgressView("Chargement…")
-        case .unavailable:
+        case .unavailable, .stale:
             ContentUnavailableView {
                 Label("Catalogue indisponible", systemImage: "wifi.exclamationmark")
             } description: {
@@ -1740,6 +1783,18 @@ struct KutanaCloudPreview: View {
             } else {
                 ContentUnavailableView(emptyTitle, systemImage: icon)
             }
+        }
+    }
+
+    private func needsLoad(ready: Bool, loaded: KutanaCloudSearch?, wanted: KutanaCloudSearch) -> Bool {
+        !ready || (catalogue != nil && loaded != wanted)
+    }
+
+    private func staleCatalogue(retry: @escaping @MainActor () async -> Void) -> some View {
+        Section {
+            Label("Actualisation impossible. Les derniers résultats restent affichés.", systemImage: "wifi.exclamationmark")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Réessayer") { Task { await retry() } }
         }
     }
 
@@ -1762,7 +1817,7 @@ struct KutanaCloudPreview: View {
         guard let catalogue else {
             #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
             jobs = KutanaCatalogueFixtures.jobs
-            jobState = .ready
+            jobLoaded = true
             if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = jobs.first?.id {
                 jobPath = [id]
             }
@@ -1774,10 +1829,6 @@ struct KutanaCloudPreview: View {
         let revision = UUID()
         jobRevision = revision
         jobLoading = true
-        if !more && jobScope != scope {
-            jobState = .loading
-            jobCursor = nil
-        }
         defer { if jobRevision == revision { jobLoading = false } }
         do {
             let next = try await catalogue.publishedJobs(limit: 25, cursor: more ? jobCursor : nil, search: scope)
@@ -1787,15 +1838,15 @@ struct KutanaCloudPreview: View {
             jobCursor = next.cursor
             jobScope = scope
             jobPageError = false
-            jobState = .ready
+            jobLoaded = true
+            if !more { jobFailureScope = nil }
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, jobRevision == revision, jobSearchScope == scope else { return }
             if more {
                 jobPageError = true
             } else {
-                jobScope = scope
-                jobState = .unavailable
+                jobFailureScope = scope
             }
         }
     }
@@ -1805,7 +1856,7 @@ struct KutanaCloudPreview: View {
             #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
             listings = KutanaCatalogueFixtures.listings
             if publishingTest { listings += KutanaCatalogueFixtures.extraCategories }
-            marketState = .ready
+            marketLoaded = true
             if ProcessInfo.processInfo.arguments.contains("-kutanaDetail"), let id = listings.first?.id {
                 marketPath = [id]
             }
@@ -1817,10 +1868,6 @@ struct KutanaCloudPreview: View {
         let revision = UUID()
         marketRevision = revision
         marketLoading = true
-        if !more && marketScope != scope {
-            marketState = .loading
-            marketCursor = nil
-        }
         defer { if marketRevision == revision { marketLoading = false } }
         do {
             let next = try await catalogue.publishedListings(limit: 25, cursor: more ? marketCursor : nil, search: scope)
@@ -1830,46 +1877,61 @@ struct KutanaCloudPreview: View {
             marketCursor = next.cursor
             marketScope = scope
             marketPageError = false
-            marketState = .ready
+            marketLoaded = true
+            if !more {
+                marketFailureScope = nil
+                let leading = Array(next.items.lazy.filter { ($0.photo_count ?? 0) > 0 }.prefix(4).map(\.id))
+                if !leading.isEmpty { Task { await catalogue.primeListingCovers(leading) } }
+            }
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, marketRevision == revision, marketSearchScope == scope else { return }
             if more {
                 marketPageError = true
             } else {
-                marketScope = scope
-                marketState = .unavailable
+                marketFailureScope = scope
             }
         }
     }
 
     @MainActor private func reloadBookmarks() async {
+        let jobIDs = bookmarkIDs(savedJobs), listingIDs = bookmarkIDs(savedListings)
+        let revision = UUID()
+        bookmarkRevision = revision
         bookmarkLoading = true
-        defer { if !Task.isCancelled { bookmarkLoading = false } }
+        defer { if bookmarkRevision == revision { bookmarkLoading = false } }
         guard let catalogue else {
             #if (KUTANA_CLOUD_QA || KUTANA_NATIVE_CANDIDATE) && targetEnvironment(simulator)
-            savedJobRows = KutanaCatalogueFixtures.jobs.filter { bookmarkIDs(savedJobs).contains($0.id.uuidString) }
+            savedJobRows = KutanaCatalogueFixtures.jobs.filter { jobIDs.contains($0.id.uuidString) }
             let fixtureListings = KutanaCatalogueFixtures.listings + (publishingTest ? KutanaCatalogueFixtures.extraCategories : [])
-            savedListingRows = fixtureListings.filter { bookmarkIDs(savedListings).contains($0.id.uuidString) }
-            checkedFavoriteJobs = bookmarkIDs(savedJobs)
-            checkedFavoriteListings = bookmarkIDs(savedListings)
+            savedListingRows = fixtureListings.filter { listingIDs.contains($0.id.uuidString) }
+            checkedFavoriteJobs = jobIDs
+            checkedFavoriteListings = listingIDs
+            bookmarkLoadError = false
             #endif
             return
         }
         do {
-            let jobIDs = bookmarkIDs(savedJobs)
-            let listingIDs = bookmarkIDs(savedListings)
-            let updatedJobs = try await catalogue.bookmarkedJobs(jobIDs.compactMap(UUID.init(uuidString:)))
-            let updatedListings = try await catalogue.bookmarkedListings(listingIDs.compactMap(UUID.init(uuidString:)))
+            // Stable ordering, independent reads in parallel, one matching snapshot commit.
+            async let jobsLoad = catalogue.bookmarkedJobs(jobIDs.sorted().compactMap(UUID.init(uuidString:)))
+            async let listingsLoad = catalogue.bookmarkedListings(listingIDs.sorted().compactMap(UUID.init(uuidString:)))
+            let (updatedJobs, updatedListings) = try await (jobsLoad, listingsLoad)
             try Task.checkCancellation()
+            guard bookmarkRevision == revision,
+                  bookmarkIDs(savedJobs) == jobIDs, bookmarkIDs(savedListings) == listingIDs else { return }
             savedJobRows = updatedJobs
             savedListingRows = updatedListings
             checkedFavoriteJobs = jobIDs
             checkedFavoriteListings = listingIDs
             bookmarkLoadError = false
+            let leading = Array(updatedListings.lazy.filter { ($0.photo_count ?? 0) > 0 }.prefix(4).map(\.id))
+            if !leading.isEmpty { Task { await catalogue.primeListingCovers(leading) } }
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { bookmarkLoadError = true }
+            if !Task.isCancelled, bookmarkRevision == revision,
+               bookmarkIDs(savedJobs) == jobIDs, bookmarkIDs(savedListings) == listingIDs {
+                bookmarkLoadError = true
+            }
         }
     }
 

@@ -1,13 +1,13 @@
 name: KUTANA native publication QA
 on:
   push:
-    branches: [fix/kutana-job-posting-20261130, fix/kutana-publication-confirmation-20261130]
+    branches: [fix/kutana-job-posting-20261130, fix/kutana-publication-confirmation-20261130, fix/kutana-catalogue-stability-20261201]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native-candidate:
-    runs-on: macos-26
+    runs-on: ${{ github.ref_name == 'fix/kutana-catalogue-stability-20261201' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

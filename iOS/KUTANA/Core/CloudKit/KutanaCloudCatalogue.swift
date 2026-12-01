@@ -6,6 +6,7 @@ import Foundation
 actor KutanaCloudCatalogue {
     static let identifier = "iCloud.fr.yaroconsulting.kutana"
     private let database: CKDatabase
+    private let covers = KutanaPublicListingCoverCache()
 
     init(database: CKDatabase = CKContainer(identifier: KutanaCloudCatalogue.identifier).publicCloudDatabase) {
         self.database = database
@@ -118,12 +119,29 @@ actor KutanaCloudCatalogue {
         return try KutanaCloudListingMedia.readGallery(from: record)
     }
 
-    func listingCover(id: UUID, now: Date = .now) async throws -> Data? {
+    func listingCover(id: UUID) async throws -> Data? {
+        try await covers.read(id) { [self] in try await loadListingCover(id) }
+    }
+
+    /// Schedules only the leading rows, never waits for a photo before showing text.
+    func primeListingCovers(_ identifiers: [UUID]) async {
+        await covers.prime(identifiers) { [self] id in try await loadListingCover(id) }
+    }
+
+    private func loadListingCover(_ id: UUID) async throws -> KutanaPublicListingCoverCache.Payload? {
         let key = CKRecord.ID(recordName: id.uuidString.lowercased())
         let records = try await database.records(for: [key], desiredKeys: ["state", "expiresAt", KutanaCloudListingMedia.coverKey])
-        guard let record = try records[key]?.get(), isVisibleListing(record, now: now) else { return nil }
-        return try KutanaCloudListingMedia.read(record[KutanaCloudListingMedia.coverKey] as? CKAsset, maximumBytes: 180_000)
+        guard let item = records[key] else { throw CoverError.missingResult }
+        let record: CKRecord
+        do { record = try item.get() }
+        catch let error as CKError where error.code == .unknownItem { return nil }
+        guard record.recordID == key, isVisibleListing(record, now: .now),
+              let expiry = record["expiresAt"] as? Date else { return nil }
+        let bytes = try KutanaCloudListingMedia.read(record[KutanaCloudListingMedia.coverKey] as? CKAsset, maximumBytes: 180_000)
+        return .init(bytes: bytes, expiresAt: expiry)
     }
+
+    private enum CoverError: Error { case missingResult }
 
     private func isVisibleListing(_ record: CKRecord, now: Date) -> Bool {
         record.recordType == "PublicListing" && (record["state"] as? String) == "published"
@@ -155,6 +173,105 @@ actor KutanaCloudCatalogue {
             }
         }
         return items
+    }
+}
+
+/// A short-lived RAM cache exclusively for verified public listing thumbnails. Shared
+/// tasks survive cancelled tab/row view work, and network failures are not cached as empty.
+actor KutanaPublicListingCoverCache {
+    struct Payload: Sendable { let bytes: Data?; let expiresAt: Date }
+    private struct Entry {
+        let payload: Payload
+        let validUntil: Date
+        var lastAccess: Date
+    }
+    private struct Flight {
+        let token: UUID
+        let task: Task<Payload?, Error>
+    }
+
+    private let clock: @Sendable () -> Date
+    private var rows: [UUID: Entry] = [:]
+    private var active: [UUID: Flight] = [:]
+    private static let leadingLimit = 4
+    private static let maximumConcurrent = 8
+    private static let maximumEntries = 48
+    private static let maximumBytes = 5_000_000
+
+    init(clock: @escaping @Sendable () -> Date = { .now }) { self.clock = clock }
+
+    func read(_ id: UUID, using fetch: @escaping @Sendable () async throws -> Payload?) async throws -> Data? {
+        try Task.checkCancellation()
+        if let hit = hit(id) { return hit.payload.bytes }
+        while active[id] == nil, active.count >= Self.maximumConcurrent, let running = active.values.first {
+            _ = await running.task.result
+            try Task.checkCancellation()
+            if let hit = hit(id) { return hit.payload.bytes }
+        }
+        let result = try await (active[id] ?? start(id, using: fetch)).task.value
+        try Task.checkCancellation()
+        guard let result, result.expiresAt > clock() else { return nil }
+        return result.bytes
+    }
+
+    func prime(_ identifiers: [UUID], using fetch: @escaping @Sendable (UUID) async throws -> Payload?) {
+        var seen = Set<UUID>()
+        for id in identifiers.filter({ seen.insert($0).inserted }).prefix(Self.leadingLimit) {
+            if active.count >= Self.maximumConcurrent { return }
+            if hit(id) == nil, active[id] == nil { _ = start(id) { try await fetch(id) } }
+        }
+    }
+
+    private func hit(_ id: UUID) -> Entry? {
+        let now = clock()
+        guard var entry = rows[id] else { return nil }
+        guard entry.validUntil > now else { rows[id] = nil; return nil }
+        entry.lastAccess = now
+        rows[id] = entry
+        return entry
+    }
+
+    private func start(_ id: UUID, using fetch: @escaping @Sendable () async throws -> Payload?) -> Flight {
+        let token = UUID()
+        let task = Task<Payload?, Error>(priority: .userInitiated) {
+            do {
+                let payload = try await fetch()
+                finish(id, token: token, payload: payload)
+                return payload
+            } catch {
+                finish(id, token: token, payload: nil)
+                throw error
+            }
+        }
+        let flight = Flight(token: token, task: task)
+        active[id] = flight
+        return flight
+    }
+
+    private func finish(_ id: UUID, token: UUID, payload: Payload?) {
+        guard active[id]?.token == token else { return }
+        active[id] = nil
+        let now = clock()
+        guard let payload, payload.expiresAt > now, (payload.bytes?.count ?? 0) <= 180_000 else { return }
+        let ttl: TimeInterval = payload.bytes == nil ? 20 : 90
+        rows = rows.filter { $0.value.validUntil > now }
+        rows[id] = Entry(payload: payload, validUntil: min(payload.expiresAt, now.addingTimeInterval(ttl)), lastAccess: now)
+        while rows.count > Self.maximumEntries || rows.values.reduce(0, { $0 + ($1.payload.bytes?.count ?? 0) }) > Self.maximumBytes {
+            guard let oldest = rows.min(by: { $0.value.lastAccess < $1.value.lastAccess })?.key else { break }
+            rows[oldest] = nil
+        }
+    }
+}
+
+enum KutanaCatalogueReadFeedback: Equatable {
+    case loading, ready, stale, unavailable
+
+    init(hasMatchingSnapshot: Bool, isRefreshing: Bool, currentScopeFailed: Bool) {
+        if hasMatchingSnapshot {
+            self = !isRefreshing && currentScopeFailed ? .stale : .ready
+        } else {
+            self = !isRefreshing && currentScopeFailed ? .unavailable : .loading
+        }
     }
 }
 
