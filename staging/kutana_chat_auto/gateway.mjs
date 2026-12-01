@@ -50,6 +50,23 @@ export function appleReader({environment,apiToken,fetcher=fetch,diagnose=()=>{}}
       }
       return direct??nested;
     },
+    async proof(reference,webAuth,now=Date.now()) {
+      if(!uuid(reference)||!token(webAuth))return null;
+      const name="kchat-"+reference.toLowerCase();
+      const r=await read("records/lookup",{records:[{recordName:name}],desiredKeys:["proofVersion"]},webAuth);
+      const record=Array.isArray(r?.records)&&r.records.length===1?r.records[0]:null;
+      const author=record?.created?.userRecordName;
+      const created=record?.created?.timestamp;
+      if(r?.serverErrorCode||record?.serverErrorCode||record?.deleted||
+         record?.recordType!=="ChatIdentityProof"||record.recordName!==name||
+         (record.zoneID&&record.zoneID.zoneName!=="_defaultZone")||
+         typeof created!=="number"||!Number.isFinite(created)||now-created < -15000||now-created > 180000||
+         record.fields?.proofVersion?.value!==1||!appleUser(author)){
+        diagnose("proof_unavailable");
+        return null;
+      }
+      return author;
+    },
     async listing(id,now=Date.now()) {
       if(!uuid(id))return null;
       const name=id.toLowerCase();
@@ -79,6 +96,16 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
         const secret=hex(crypto.getRandomValues(new Uint8Array(32)));
         const ok=await rpc("kutana_chat_auto_session",{p_owner:await fingerprint(owner),p_digest:await digest(secret)});
         if(ok!==true)throw Error("Session not confirmed");
+        return response(200,{token:secret,expires_in:900});
+      }
+      if(input.action==="proof_session"){
+        if(!uuid(input.reference)||!token(input.web_auth_token))return response(400,{error:"invalid_request"});
+        const owner=await apple.proof(input.reference,input.web_auth_token);
+        if(!appleUser(owner))return response(401,{error:"apple_identity"});
+        const secret=hex(crypto.getRandomValues(new Uint8Array(32)));
+        const ok=await rpc("kutana_chat_auto_proof_session",{p_proof:input.reference,
+          p_owner:await fingerprint(owner),p_digest:await digest(secret)});
+        if(ok!==true)return response(401,{error:"apple_identity"});
         return response(200,{token:secret,expires_in:900});
       }
       const secret=/^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("authorization")??"")?.[1];
@@ -118,3 +145,4 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
     }
   };
 }
+

@@ -53,18 +53,47 @@ struct KutanaSupabaseChatTransport: Sendable {
         let config: Configuration = try await request(["action": "configuration"])
         guard !config.appleApiToken.isEmpty else { throw Failure.configuration }
         let container = CKContainer(identifier: "iCloud.fr.yaroconsulting.kutana")
-        let appleToken: String = try await withCheckedThrowingContinuation { continuation in
-            let operation = CKFetchWebAuthTokenOperation(apiToken: config.appleApiToken)
+        let appleToken = try await webToken(config.appleApiToken, container: container)
+        try Task.checkCancellation()
+        let grant: Grant
+        do {
+            grant = try await request(["action": "session", "web_auth_token": appleToken])
+        } catch Failure.requestRejected(401) {
+            // No second sign-in: prove the system creator of a short-lived,
+            // owner-only CloudKit record using a fresh single-use Apple token.
+            grant = try await proofGrant(apiToken: config.appleApiToken, container: container)
+        }
+        guard grant.token.utf8.count == 64, grant.expiresIn > 0 else { throw Failure.invalidResponse }
+        return Session(token: grant.token, validUntil: Date().addingTimeInterval(TimeInterval(min(grant.expiresIn, 900))))
+    }
+
+    private func webToken(_ apiToken: String, container: CKContainer) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            let operation = CKFetchWebAuthTokenOperation(apiToken: apiToken)
             operation.fetchWebAuthTokenResultBlock = { continuation.resume(with: $0) }
             operation.qualityOfService = .userInitiated
             operation.configuration.timeoutIntervalForRequest = 5
             operation.configuration.timeoutIntervalForResource = 8
             container.privateCloudDatabase.add(operation)
         }
+    }
+
+    private func proofGrant(apiToken: String, container: CKContainer) async throws -> Grant {
         try Task.checkCancellation()
-        let grant: Grant = try await request(["action": "session", "web_auth_token": appleToken])
-        guard grant.token.utf8.count == 64, grant.expiresIn > 0 else { throw Failure.invalidResponse }
-        return Session(token: grant.token, validUntil: Date().addingTimeInterval(TimeInterval(min(grant.expiresIn, 900))))
+        let ownerBefore = try await container.userRecordID()
+        let proofID = UUID()
+        let recordID = CKRecord.ID(recordName: "kchat-" + proofID.uuidString.lowercased())
+        let record = CKRecord(recordType: "ChatIdentityProof", recordID: recordID)
+        record["proofVersion"] = NSNumber(value: 1)
+        let database = container.publicCloudDatabase
+        let saved = try await database.save(record)
+        defer { Task { _ = try? await database.deleteRecord(withID: recordID) } }
+        guard saved.recordID == recordID, try await container.userRecordID() == ownerBefore else { throw Failure.identity }
+        let freshToken = try await webToken(apiToken, container: container)
+        try Task.checkCancellation()
+        guard try await container.userRecordID() == ownerBefore else { throw Failure.identity }
+        return try await request(["action":"proof_session", "reference":proofID.uuidString,
+                                  "web_auth_token":freshToken])
     }
 
     func existingThread(listing id: UUID, session: Session) async throws -> UUID? {
@@ -110,3 +139,4 @@ struct KutanaSupabaseChatTransport: Sendable {
         return try decoder.decode(T.self, from: data)
     }
 }
+
