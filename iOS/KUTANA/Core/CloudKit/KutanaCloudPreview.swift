@@ -30,11 +30,37 @@ struct KutanaCloudPreview: View {
     @ObservedObject private var shareInbox = KutanaNativeShareInbox.shared
     @State private var privateSheet: NativePrivateSheet?
     @State private var chatDestination: ChatDestination?
+    @ObservedObject private var alertActions = KutanaNativeAlertActions.shared
+    @State private var alertFeed: KutanaAlertFeed?
+    @State private var alertFeedLoading = false
+    @State private var alertFeedFailed = false
+    @State private var alertInboxVisible = false
+    @State private var alertCandidate: AlertCandidate?
+    @State private var pendingAlertPresentation: AlertPresentation?
+    private enum AlertPresentation {
+        case chat(ChatDestination)
+        case candidate(AlertCandidate)
+    }
+    @State private var notificationRouteInProgress = false
+    private struct AlertCandidate: Identifiable {
+        let id: UUID
+        let title: String
+        let person: KutanaAlertDestination.Candidate
+        let profile: String
+    }
+    private struct AlertWake: Equatable {
+        let intent: KutanaNativeAlertActions.Intent?
+        let profile: String?
+        let active: Bool
+    }
     private struct ChatDestination: Identifiable {
         let id = UUID()
         let listing: ListingRecord?
         let profile: String
         let session: KutanaDirectChatSession
+        var target: UUID? = nil
+        var targetTitle: String? = nil
+        var draft = ""
     }
     private var chatLatencyFixture: Bool {
         #if targetEnvironment(simulator)
@@ -313,17 +339,51 @@ struct KutanaCloudPreview: View {
         .task { if identity != nil { await appleSession.restore() } }
         #if KUTANA_NATIVE_CANDIDATE
         .sheet(item: $privateSheet) { privateSheetView($0) }
-        .fullScreenCover(item: $chatDestination) { destination in
+        .fullScreenCover(item: $chatDestination, onDismiss: presentNativeAlert) { destination in
             KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title, city: $0.city) },
                 profileKey: destination.profile,
                 isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
-                identity: destination.session, offlineFixture: chatLatencyFixture, showChatProfiles: chatProfilesEnabled)
+                identity: destination.session, offlineFixture: chatLatencyFixture, showChatProfiles: chatProfilesEnabled,
+                notificationThread: destination.target, notificationTitle: destination.targetTitle,
+                notificationDraft: destination.draft)
+        }
+        .sheet(isPresented: $alertInboxVisible, onDismiss: presentNativeAlert) {
+            KutanaNativeAlertInbox(events: alertFeed?.events ?? [], loading: alertFeedLoading, failed: alertFeedFailed,
+                open: { event in Task { await openNativeAlert(event) } },
+                refresh: { await refreshNativeAlerts() })
+            .task { await refreshNativeAlerts() }
+        }
+        .sheet(item: $alertCandidate, onDismiss: presentNativeAlert) { entry in
+            NavigationStack {
+                List {
+                    if nativeAlertsFixture || signedIn(as: entry.profile) {
+                        Section("Offre d’emploi") { Text(entry.title) }
+                        Section("Candidature rapide") {
+                            Text(entry.person.givenName + " " + entry.person.familyName).font(.headline)
+                            Text(entry.person.phone).textSelection(.enabled)
+                        }
+                        .privacySensitive()
+                    } else {
+                        ContentUnavailableView("Candidature indisponible", systemImage: "lock")
+                    }
+                }
+                .navigationTitle("Candidature reçue")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { alertCandidate = nil } } }
+            }
+        }
+        .task(id: AlertWake(intent: alertActions.pending, profile: appleSession.profileKey,
+                           active: chatScenePhase == .active)) {
+            guard chatScenePhase == .active, let intent = alertActions.pending,
+                  let profile = appleSession.profileKey, signedIn(as: profile) else { return }
+            await openNativeAlert(intent.event, draft: intent.draft)
+            if !Task.isCancelled { alertActions.clear(intent) }
         }
         .task(id: chatScenePhase == .active ? appleSession.profileKey : nil) {
             guard chatScenePhase == .active, let profile = appleSession.profileKey,
                   signedIn(as: profile), let session = prepareDirectChat() else { return }
             while !Task.isCancelled, signedIn(as: profile), chatScenePhase == .active {
                 await session.acknowledgeDelivery(profileKey: profile)
+                await refreshNativeAlerts()
                 do { try await Task.sleep(for: .seconds(25)) } catch { return }
             }
         }
@@ -336,7 +396,9 @@ struct KutanaCloudPreview: View {
         .alert("Favori non confirmé", isPresented: $engagementError) {
             Button("OK", role: .cancel) {}
         } message: { Text("Réessaie dans un instant.") }
-        .onChange(of: appleSession.profileKey) { _, _ in
+        .onChange(of: appleSession.profileKey) { old, _ in
+            alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertFeedFailed = false
+            if old != nil { alertActions.clear(); alertInboxVisible = false }
             engagementRows.removeAll()
             favoriteRevisions.removeAll()
         }
@@ -344,11 +406,13 @@ struct KutanaCloudPreview: View {
             if old == .signedIn && new != .signedIn {
                 directChat?.clear(profileKey: nil); directChat = nil; chatDestination = nil
                 shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
+                alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertActions.clear(); alertInboxVisible = false
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
             directChat?.clear(profileKey: appleSession.profileKey); directChat = nil; chatDestination = nil
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
+            alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertActions.clear(); alertInboxVisible = false
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
             Button("Fermer", role: .cancel) { privateError = nil }
@@ -644,10 +708,27 @@ struct KutanaCloudPreview: View {
                     }
                 }
                 #endif
+                #if KUTANA_NATIVE_CANDIDATE
+                if nativeAlertsFixture || (nativeAlertsEnabled && appleSession.profileKey.map { signedIn(as: $0) } == true) {
+                    Section {
+                        Button { alertInboxVisible = true } label: {
+                            HStack {
+                                Label("Notifications", systemImage: "bell")
+                                Spacer()
+                                if let count = alertFeed?.unreadCount, count > 0 {
+                                    Text(count > 99 ? "99+" : String(count)).font(.caption.bold())
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("kutana-alert-inbox")
+                    }
+                }
+                #endif
                 Section {
                     NavigationLink {
                         KutanaAlertPreferences()
-                    } label: { Label("Notifications", systemImage: "bell") }
+                    } label: { Label("Réglages des notifications", systemImage: "slider.horizontal.3") }
                     .accessibilityIdentifier("kutana-notification-settings")
                 }
                 Section {
@@ -1172,6 +1253,102 @@ struct KutanaCloudPreview: View {
         guard chatLatencyFixture || signedIn(as: profileKey), let session = prepareDirectChat() else { return }
         chatDestination = .init(listing: listing, profile: profileKey, session: session)
     }
+    private var nativeAlertsFixture: Bool {
+        #if targetEnvironment(simulator)
+        chatLatencyFixture && ProcessInfo.processInfo.arguments.contains("-kutanaNotificationRoutingFixture")
+        #else
+        false
+        #endif
+    }
+
+    private static let alertMessageFixtureID = UUID(uuidString: "A101B880-D032-4B58-B536-998468881001")!
+    private static let alertApplicationFixtureID = UUID(uuidString: "A101B880-D032-4B58-B536-998468881002")!
+
+    private var nativeAlertsEnabled: Bool {
+        directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaNativeAlertsEnabled") as? Bool == true
+    }
+
+    @MainActor private func refreshNativeAlerts() async {
+        if nativeAlertsFixture {
+            if alertFeed == nil {
+                alertFeed = .init(unreadCount: 2, events: [
+                    .init(id: Self.alertMessageFixtureID, kind: "message", createdAt: "2026-01-01T10:00:00Z", read: false),
+                    .init(id: Self.alertApplicationFixtureID, kind: "quick_application", createdAt: "2026-01-01T09:00:00Z", read: false)
+                ])
+            }
+            return
+        }
+        guard nativeAlertsEnabled, !alertFeedLoading, let key = appleSession.profileKey, signedIn(as: key),
+              let identity = prepareDirectChat() else { return }
+        alertFeedLoading = true
+        defer { alertFeedLoading = false }
+        do {
+            await identity.restore(profileKey: key)
+            guard !Task.isCancelled, signedIn(as: key), let session = identity.session else { return }
+            let feed = try await identity.transport.alerts(session: session)
+            guard !Task.isCancelled, signedIn(as: key) else { return }
+            alertFeed = feed
+            alertFeedFailed = false
+        } catch {
+            if signedIn(as: key) && !Task.isCancelled { alertFeedFailed = true }
+        }
+    }
+
+    @MainActor private func openNativeAlert(_ id: UUID, draft: String = "") async {
+        if nativeAlertsFixture {
+            guard id == Self.alertMessageFixtureID || id == Self.alertApplicationFixtureID else { return }
+            if id == Self.alertMessageFixtureID, let identity = prepareDirectChat() {
+                pendingAlertPresentation = .chat(.init(listing: nil, profile: "fixture", session: identity,
+                    target: id, targetTitle: "Réfrigérateur · notification test", draft: draft))
+            } else if id == Self.alertApplicationFixtureID {
+                pendingAlertPresentation = .candidate(.init(id: id, title: "Assistant commercial · test",
+                    person: .init(givenName: "Amina", familyName: "de test", phone: "+242000000000"), profile: "fixture"))
+            }
+            let rows = (alertFeed?.events ?? []).map { row in
+                KutanaAlertEvent(id: row.id, kind: row.kind, createdAt: row.createdAt, read: row.read || row.id == id)
+            }
+            alertFeed = .init(unreadCount: rows.filter { !$0.read }.count, events: rows)
+            if alertInboxVisible { alertInboxVisible = false } else { presentNativeAlert() }
+            return
+        }
+        guard nativeAlertsEnabled, !notificationRouteInProgress, let key = appleSession.profileKey,
+              signedIn(as: key), let identity = prepareDirectChat() else { return }
+        notificationRouteInProgress = true
+        defer { notificationRouteInProgress = false }
+        do {
+            await identity.restore(profileKey: key)
+            guard !Task.isCancelled, signedIn(as: key), let session = identity.session else { return }
+            let event = try await identity.transport.openAlert(id, session: session)
+            guard !Task.isCancelled, signedIn(as: key), identity.session?.id == session.id else { return }
+            if event.kind == "message" {
+                pendingAlertPresentation = .chat(.init(listing: nil, profile: key, session: identity,
+                    target: event.destination, targetTitle: event.title, draft: draft))
+            } else if event.kind == "quick_application", let person = event.candidate {
+                let title = event.title ?? jobs.first(where: { $0.id == event.destination })?.title ?? "Offre liée à cette candidature"
+                pendingAlertPresentation = .candidate(.init(id: id, title: title, person: person, profile: key))
+            }
+            if alertInboxVisible { alertInboxVisible = false } else { presentNativeAlert() }
+            await refreshNativeAlerts()
+        } catch {
+            if !Task.isCancelled, signedIn(as: key) {
+                if alertInboxVisible { alertFeedFailed = true }
+                else { privateError = "Cette notification n’est plus disponible pour ce compte." }
+            }
+        }
+    }
+
+    @MainActor private func presentNativeAlert() {
+        guard let route = pendingAlertPresentation else { return }
+        guard chatDestination == nil, alertCandidate == nil else { return }
+        pendingAlertPresentation = nil
+        switch route {
+        case .chat(let target):
+            if nativeAlertsFixture || signedIn(as: target.profile) { chatDestination = target }
+        case .candidate(let entry):
+            if nativeAlertsFixture || signedIn(as: entry.profile) { alertCandidate = entry }
+        }
+    }
+
     private var chatProfilesEnabled: Bool {
         directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaChatProfileEnabled") as? Bool == true
     }
