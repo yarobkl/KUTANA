@@ -116,6 +116,19 @@ struct KutanaSupabaseChatTransport: Sendable {
             "reference": thread.uuidString, "id": message.uuidString], session: session)
         guard ok else { throw Failure.invalidResponse }
     }
+    func registerPushDevice(installation: String, token: String, messages: Bool, applications: Bool,
+                            session: Session) async throws {
+        let registered: Bool = try await request(["action": "push_device", "operation": "register",
+            "installation": installation, "token": token, "messages": messages, "applications": applications],
+            session: session)
+        guard registered else { throw Failure.invalidResponse }
+    }
+
+    func removePushDevice(installation: String) async throws {
+        let removed: Bool = try await request(["action": "push_device", "operation": "remove", "installation": installation])
+        guard removed else { throw Failure.invalidResponse }
+    }
+
     func alerts(session: Session) async throws -> KutanaAlertFeed {
         try await request(["action": "alerts", "operation": "list"], session: session)
     }
