@@ -720,23 +720,6 @@ struct KutanaCloudPreview: View {
                     }
                 }
                 #endif
-                #if KUTANA_NATIVE_CANDIDATE
-                if nativeAlertsFixture || (nativeAlertsEnabled && appleSession.profileKey.map { signedIn(as: $0) } == true) {
-                    Section {
-                        Button { alertInboxVisible = true } label: {
-                            HStack {
-                                Label("Notifications", systemImage: "bell")
-                                Spacer()
-                                if let count = alertFeed?.unreadCount, count > 0 {
-                                    Text(count > 99 ? "99+" : String(count)).font(.caption.bold())
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("kutana-alert-inbox")
-                    }
-                }
-                #endif
                 Section {
                     NavigationLink {
                         KutanaAlertPreferences()
@@ -762,6 +745,27 @@ struct KutanaCloudPreview: View {
                 }
             }
             .navigationTitle("Compte")
+            #if KUTANA_NATIVE_CANDIDATE
+            .toolbar {
+                if nativeAlertsFixture || (nativeAlertsEnabled && appleSession.profileKey.map { signedIn(as: $0) } == true) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { alertInboxVisible = true } label: {
+                            Image(systemName: "bell")
+                                .overlay(alignment: .topTrailing) {
+                                    if let count = alertFeed?.unreadCount, count > 0 {
+                                        Text(count > 99 ? "99+" : String(count)).font(.caption2.bold())
+                                            .padding(3).background(Color.accentColor, in: Capsule())
+                                            .foregroundStyle(.white).offset(x: 8, y: -7)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel("Notifications")
+                        .accessibilityValue((alertFeed?.unreadCount ?? 0) > 0 ? "\(alertFeed?.unreadCount ?? 0) non lues" : "Aucune non lue")
+                        .accessibilityIdentifier("kutana-alert-inbox")
+                    }
+                }
+            }
+            #endif
             .refreshable { await refreshIdentity() }
         }
         .id(appleSession.state == .signedIn ? appleSession.profileKey : nil)
