@@ -1,14 +1,13 @@
 import XCTest
 
 final class KutanaNativeAlertRoutingUITests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(market: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaChatLatencyFixture",
-                               "-kutanaNotificationRoutingFixture", "-kutanaChatProfileFixture", "-kutanaAccount"]
+                               "-kutanaNotificationRoutingFixture", "-kutanaChatProfileFixture"] + (market ? ["-kutanaMarket"] : [])
         app.launch()
-        // The alert-routing suite starts on Compte. A separate UI test verifies
-        // tab switching; tapping during simulator startup can land at (-1,-1).
+        // Open each public home directly; the separate navigation suite tests tab taps.
         return app
     }
 
@@ -21,7 +20,7 @@ final class KutanaNativeAlertRoutingUITests: XCTestCase {
     }
 
     func testBellOpensExactPrivateConversation() {
-        let app = launch()
+        let app = launch(market: true)
         openBell(app)
         let message = app.buttons["kutana-alert-A101B880-D032-4B58-B536-998468881001"]
         XCTAssertTrue(message.waitForExistence(timeout: 10))
@@ -34,7 +33,7 @@ final class KutanaNativeAlertRoutingUITests: XCTestCase {
     }
 
     func testBellOpensExactQuickApplication() {
-        let app = launch()
+        let app = launch(market: false)
         openBell(app)
         let application = app.buttons["kutana-alert-A101B880-D032-4B58-B536-998468881002"]
         XCTAssertTrue(application.waitForExistence(timeout: 10))

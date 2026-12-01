@@ -28,9 +28,18 @@ struct KutanaListingCover: View {
         .task(id: id, priority: .userInitiated) {
             guard let id, let catalogue else { return }
             if loaded?.id != id { loaded = nil }
-            let bytes = try? await catalogue.listingCover(id: id)
-            guard !Task.isCancelled else { return }
-            loaded = bytes.flatMap { UIImage(data: $0) }.map { (id, $0) }
+            do {
+                let bytes = try await catalogue.listingCover(id: id)
+                try Task.checkCancellation()
+                loaded = bytes.flatMap { UIImage(data: $0) }.map { (id, $0) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                // A failed refresh is not a confirmed removal. Keep only a
+                // same-ID image whose verified public cache entry is still valid.
+                if loaded?.id != id || catalogue.readyListingCover(id: id) == nil {
+                    loaded = nil
+                }
+            }
         }
     }
 }

@@ -532,6 +532,28 @@ struct KutanaCloudPreview: View {
         }
     }
 
+    #if KUTANA_NATIVE_CANDIDATE
+    private var showCatalogueAlertBell: Bool {
+        nativeAlertsFixture || (nativeAlertsEnabled && appleSession.profileKey.map { signedIn(as: $0) } == true)
+    }
+
+    private var catalogueAlertBell: some View {
+        Button { alertInboxVisible = true } label: {
+            Image(systemName: "bell")
+                .overlay(alignment: .topTrailing) {
+                    if let count = alertFeed?.unreadCount, count > 0 {
+                        Text(count > 99 ? "99+" : String(count)).font(.caption2.bold())
+                            .padding(3).background(Color.accentColor, in: Capsule())
+                            .foregroundStyle(.white).offset(x: 8, y: -7)
+                    }
+                }
+        }
+        .accessibilityLabel("Notifications")
+        .accessibilityValue((alertFeed?.unreadCount ?? 0) > 0 ? "\(alertFeed?.unreadCount ?? 0) non lues" : "Aucune non lue")
+        .accessibilityIdentifier("kutana-alert-inbox")
+    }
+    #endif
+
     private var jobContractFilter: some View {
         let options: [String] = ["CDI", "CDD", "Stage", "Alternance"] + jobs.map { $0.contract_type }
         return filterMenu("Type de contrat", selection: $contract, values: options)
@@ -586,6 +608,7 @@ struct KutanaCloudPreview: View {
                     catalogueControls(items: ["CDI", "CDD", "Stage", "Alternance"], selection: $contract,
                                       subtitle: "Offres au Congo", market: false)
                 }
+                Section { catalogueFilterRow("Type de contrat", control: jobContractFilter) }
                 let visible = jobs.filter {
                     $0.contract_type == (contract ?? $0.contract_type)
                         && KutanaCatalogueResults.matches(jobSearch, values: [$0.title, $0.company, $0.city, $0.contract_type])
@@ -630,15 +653,15 @@ struct KutanaCloudPreview: View {
             .navigationTitle("Emploi")
             .searchable(text: $jobSearch, prompt: "Métier, entreprise ou ville")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    jobContractFilter
-                }
                 #if KUTANA_NATIVE_CANDIDATE
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         jobPublisher = .init(id: UUID().uuidString)
                     } label: { Label("Publier une offre", systemImage: "plus") }
                         .accessibilityIdentifier("kutana-open-job-publisher")
+                }
+                if showCatalogueAlertBell {
+                    ToolbarItem(placement: .topBarTrailing) { catalogueAlertBell }
                 }
                 #endif
             }
@@ -670,6 +693,10 @@ struct KutanaCloudPreview: View {
                 if marketSearch.isEmpty {
                     catalogueControls(items: ListingCategories.all, selection: $category,
                                       subtitle: "Acheter et vendre au Congo", market: true)
+                }
+                Section {
+                    catalogueFilterRow("Catégorie", control: filterMenu("Catégorie", selection: $category,
+                                       values: ListingCategories.all + listings.map(\.category)))
                 }
                 let now = Date.now
                 let visible = listings.filter {
@@ -719,12 +746,14 @@ struct KutanaCloudPreview: View {
             .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    filterMenu("Catégorie", selection: $category, values: ListingCategories.all + listings.map(\.category))
-                }
-                ToolbarItem(placement: .topBarTrailing) {
                     Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
                         .accessibilityIdentifier("kutana-create-listing")
                 }
+                #if KUTANA_NATIVE_CANDIDATE
+                if showCatalogueAlertBell {
+                    ToolbarItem(placement: .topBarTrailing) { catalogueAlertBell }
+                }
+                #endif
             }
             .sheet(isPresented: $showListingComposer) {
                 #if KUTANA_NATIVE_CANDIDATE
@@ -838,27 +867,6 @@ struct KutanaCloudPreview: View {
                 }
             }
             .navigationTitle("Compte")
-            #if KUTANA_NATIVE_CANDIDATE
-            .toolbar {
-                if nativeAlertsFixture || (nativeAlertsEnabled && appleSession.profileKey.map { signedIn(as: $0) } == true) {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { alertInboxVisible = true } label: {
-                            Image(systemName: "bell")
-                                .overlay(alignment: .topTrailing) {
-                                    if let count = alertFeed?.unreadCount, count > 0 {
-                                        Text(count > 99 ? "99+" : String(count)).font(.caption2.bold())
-                                            .padding(3).background(Color.accentColor, in: Capsule())
-                                            .foregroundStyle(.white).offset(x: 8, y: -7)
-                                    }
-                                }
-                        }
-                        .accessibilityLabel("Notifications")
-                        .accessibilityValue((alertFeed?.unreadCount ?? 0) > 0 ? "\(alertFeed?.unreadCount ?? 0) non lues" : "Aucune non lue")
-                        .accessibilityIdentifier("kutana-alert-inbox")
-                    }
-                }
-            }
-            #endif
             .refreshable { await refreshIdentity() }
         }
         .id(appleSession.state == .signedIn ? appleSession.profileKey : nil)
@@ -1757,6 +1765,14 @@ struct KutanaCloudPreview: View {
         .accessibilityLabel(bookmarked ? "Favori enregistré" : "Enregistrer en favori")
         .accessibilityIdentifier("kutana-save-favorite")
         .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Ajoute cette fiche à tes favoris")
+    }
+
+    private func catalogueFilterRow<Control: View>(_ label: String, control: Control) -> some View {
+        HStack {
+            Text(label).font(.subheadline)
+            Spacer()
+            control
+        }
     }
 
     private func filterMenu(_ name: String, selection: Binding<String?>, values: [String]) -> some View {
