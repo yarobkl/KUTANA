@@ -30,7 +30,7 @@ final class KutanaDirectChatSession: ObservableObject {
             session = opened
         } catch {
             if !Task.isCancelled, revision == current {
-                error = "Messages est temporairement indisponible. Vérifie ta connexion et ton compte iCloud."
+                self.error = "Messages est temporairement indisponible. Vérifie ta connexion et ton compte iCloud."
             }
         }
     }
