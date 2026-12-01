@@ -657,9 +657,11 @@ struct KutanaCloudPreview: View {
                 }
             }
             .navigationTitle("Emploi")
-            .searchable(text: $jobSearch, prompt: "Métier, entreprise ou ville")
             #if KUTANA_NATIVE_CANDIDATE
-            .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
+            .toolbar(jobPath.isEmpty ? .hidden : .visible, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                KutanaCatalogueHeader(title: "Emploi", prompt: "Métier, entreprise ou ville",
+                                      identifier: "jobs", query: $jobSearch) {
                     KutanaCatalogueActionRail(showsBell: showCatalogueAlertBell) {
                         jobContractFilter
                     } bell: {
@@ -670,9 +672,12 @@ struct KutanaCloudPreview: View {
                         } label: { Label("Publier une offre", systemImage: "plus") }
                             .accessibilityIdentifier("kutana-open-job-publisher")
                     }
-                    .padding(.trailing, 16)
-                    .padding(.vertical, 3)
+                }
             }
+            #else
+            .searchable(text: $jobSearch, prompt: "Métier, entreprise ou ville")
+            #endif
+            #if KUTANA_NATIVE_CANDIDATE
             .sheet(item: $jobPublisher) { _ in
                 jobPublicationSheet
                 #if targetEnvironment(simulator)
@@ -752,9 +757,11 @@ struct KutanaCloudPreview: View {
                 }
             }
             .navigationTitle("Annonces")
-            .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
             #if KUTANA_NATIVE_CANDIDATE
-            .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
+            .toolbar(marketPath.isEmpty ? .hidden : .visible, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                KutanaCatalogueHeader(title: "Annonces", prompt: "Objet, catégorie ou ville",
+                                      identifier: "market", query: $marketSearch) {
                     KutanaCatalogueActionRail(showsBell: showCatalogueAlertBell) {
                         filterMenu("Catégorie", selection: $category, values: ListingCategories.all + listings.map(\.category))
                     } bell: {
@@ -763,10 +770,10 @@ struct KutanaCloudPreview: View {
                         Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
                             .accessibilityIdentifier("kutana-create-listing")
                     }
-                    .padding(.trailing, 16)
-                    .padding(.vertical, 3)
+                }
             }
             #else
+            .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }

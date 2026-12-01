@@ -128,7 +128,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertTrue(element("kutana-job-published", in: app).waitForExistence(timeout: 18))
         XCTAssertFalse(app.navigationBars["Aperçu"].exists)
         tap(app.buttons["Retour aux offres"].firstMatch, in: app)
-        XCTAssertTrue(app.navigationBars["Emploi"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["kutana-jobs-title"].waitForExistence(timeout: 8))
     }
 
     func testDelayedCloudAcknowledgementDoesNotShowSuccessBeforeVerifiedRead() {
@@ -181,7 +181,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertTrue(element("kutana-listing-published", in: app).waitForExistence(timeout: 18))
         XCTAssertFalse(app.navigationBars["Aperçu"].exists)
         tap(app.buttons["Retour aux annonces"].firstMatch, in: app)
-        XCTAssertTrue(app.navigationBars["Annonces"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["kutana-market-title"].waitForExistence(timeout: 8))
     }
 
     func testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication() {

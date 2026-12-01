@@ -27,6 +27,11 @@ final class KutanaNativeNavigationVideoUITests: XCTestCase {
         XCTAssertLessThan(filter.frame.midX, bell.frame.midX)
         XCTAssertLessThan(bell.frame.midX, plus.frame.midX)
         XCTAssertTrue(bell.isHittable && plus.isHittable)
+        let marketTitle = app.staticTexts["kutana-market-title"]
+        let marketSearch = app.textFields["kutana-market-search"]
+        XCTAssertTrue(marketTitle.exists && marketSearch.exists)
+        XCTAssertLessThan(abs(marketTitle.frame.midY - bell.frame.midY), 16)
+        XCTAssertLessThan(bell.frame.maxY, marketSearch.frame.minY)
         sleep(2)
         bell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.06, thenDragTo: plus.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
@@ -47,6 +52,11 @@ final class KutanaNativeNavigationVideoUITests: XCTestCase {
 
         tap(bar.buttons["Emploi"])
         XCTAssertTrue(bell.waitForExistence(timeout: 10))
+        let jobsTitle = app.staticTexts["kutana-jobs-title"]
+        let jobsSearch = app.textFields["kutana-jobs-search"]
+        XCTAssertTrue(jobsTitle.exists && jobsSearch.exists)
+        XCTAssertLessThan(abs(jobsTitle.frame.midY - bell.frame.midY), 16)
+        XCTAssertLessThan(bell.frame.maxY, jobsSearch.frame.minY)
         sleep(2)
         tap(bar.buttons["Messages"])
         XCTAssertTrue(app.staticTexts["Tes conversations ici"].waitForExistence(timeout: 8))

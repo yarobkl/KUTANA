@@ -10,7 +10,7 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         XCTAssertEqual(title.label, "Bienvenue sur KUTANA !")
         XCTAssertTrue(app.staticTexts["Tu peux explorer sans compte."].exists)
         skip.tap()
-        XCTAssertTrue(app.navigationBars["Annonces"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["kutana-market-title"].waitForExistence(timeout: 10))
         XCTAssertFalse(title.exists)
         app.terminate()
         app.launch()
@@ -31,7 +31,7 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         let start = app.buttons["kutana-welcome-finish"]
         XCTAssertTrue(start.waitForExistence(timeout: 20))
         start.tap()
-        XCTAssertTrue(app.navigationBars["Annonces"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["kutana-market-title"].waitForExistence(timeout: 10))
         XCTAssertTrue(start.waitForNonExistence(timeout: 10))
         app.terminate()
         app.launch()
