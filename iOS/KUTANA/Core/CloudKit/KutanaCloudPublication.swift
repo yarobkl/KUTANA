@@ -122,17 +122,20 @@ actor KutanaCloudPublication {
     private let accountStatus: () async throws -> CKAccountStatus
     private let creatorID: () async throws -> CKRecord.ID
     private let createRecord: (CKRecord) async throws -> SavedRecord
+    private let prepareMedia: ([KutanaListingPhotoDraft], CKRecord) throws -> URL?
     private let fetchRecord: (CKRecord.ID) async throws -> SavedRecord?
     private static let log = Logger(subsystem: "fr.yaroconsulting.kutana", category: "publication")
 
     init(accountStatus: @escaping () async throws -> CKAccountStatus,
          creatorID: @escaping () async throws -> CKRecord.ID,
          createRecord: @escaping (CKRecord) async throws -> SavedRecord,
-         fetchRecord: @escaping (CKRecord.ID) async throws -> SavedRecord? = { _ in nil }) {
+         fetchRecord: @escaping (CKRecord.ID) async throws -> SavedRecord? = { _ in nil },
+         prepareMedia: @escaping ([KutanaListingPhotoDraft], CKRecord) throws -> URL? = KutanaCloudListingMedia.prepare) {
         self.accountStatus = accountStatus
         self.creatorID = creatorID
         self.createRecord = createRecord
         self.fetchRecord = fetchRecord
+        self.prepareMedia = prepareMedia
     }
 
     static func live(container: CKContainer) -> KutanaCloudPublication {
@@ -172,31 +175,44 @@ actor KutanaCloudPublication {
                              owner: displayID.uuidString)
         if let pending, !pending.matchesIntent(marker) { throw Rejection.pendingDraftMismatch }
         let retrying = pending != nil
+        let recordID = CKRecord.ID(recordName: review.id.uuidString.lowercased())
+        if retrying {
+            switch await verify(recordID, kind: kind, creator: creator) {
+            case .published:
+                guard try await currentCreator() == creator else { throw Rejection.iCloudUnavailable }
+                return review.id
+            case .unresolved: throw Rejection.unexpectedSavedRecord
+            case .missing: break
+            }
+        }
+
         let record: CKRecord
         var directory: URL?
         defer { KutanaCloudListingMedia.remove(directory) }
         switch review.draft {
         case .listing(let input, let photos):
             record = KutanaPublicRecordFactory.listing(input, id: review.id, displayID: displayID, publishedAt: now)
-            // Photo errors here cannot indicate a write: CloudKit hasn't been called.
-            do { directory = try KutanaCloudListingMedia.prepare(photos, for: record) }
+            // Confirm an existing publication before touching temporary photo files.
+            do { directory = try prepareMedia(photos, record) }
             catch { throw Rejection.localPreparationFailed }
         case .job(let input):
             record = KutanaPublicRecordFactory.job(input, id: review.id, displayID: displayID, publishedAt: now)
         }
 
-        if retrying {
-            switch await verify(record.recordID, kind: review.draft.kind, creator: creator) {
-            case .published: return review.id
-            case .unresolved: throw Rejection.unexpectedSavedRecord
-            case .missing: break
-            }
+        guard try await currentCreator() == creator else { throw Rejection.iCloudUnavailable }
+        try Task.checkCancellation()
+        if let scope {
+            // Another caller may have advanced the journal during the awaits above.
+            let latest = Self.pending(kind: kind, scope: scope)
+            guard latest == pending else { throw Rejection.pendingDraftMismatch }
+            Self.store(latest ?? marker, kind: kind, scope: scope)
         }
-
-        if let scope { Self.store(pending ?? marker, kind: kind, scope: scope) }
         do {
             let saved = try await createRecord(record)
-            if matches(saved, id: record.recordID, kind: kind, creator: creator) { return review.id }
+            if matches(saved, id: record.recordID, kind: kind, creator: creator) {
+                guard (try? await currentCreator()) == creator else { throw Rejection.unexpectedSavedRecord }
+                return review.id
+            }
             Self.log.notice("Save response lacked matching authoritative publication metadata")
         } catch {
             // Diagnostics must never include record IDs, account IDs, draft fields, or raw CloudKit error strings.
@@ -209,7 +225,8 @@ actor KutanaCloudPublication {
             }
         }
 
-        if await verify(record.recordID, kind: kind, creator: creator) == .published { return review.id }
+        if await verify(record.recordID, kind: kind, creator: creator) == .published,
+           (try? await currentCreator()) == creator { return review.id }
         throw Rejection.unexpectedSavedRecord
     }
 
@@ -221,7 +238,9 @@ actor KutanaCloudPublication {
                   marker.owner == KutanaPublicRecordFactory.displayID(for: creator).uuidString
             else { return .unresolved }
         }
-        return await verify(CKRecord.ID(recordName: id.uuidString.lowercased()), kind: kind, creator: creator)
+        let result = await verify(CKRecord.ID(recordName: id.uuidString.lowercased()), kind: kind, creator: creator)
+        guard try await currentCreator() == creator else { throw Rejection.iCloudUnavailable }
+        return result
     }
 
     /// Keep the receipt across process interruption until the verified success
