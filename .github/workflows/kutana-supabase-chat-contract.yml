@@ -28,3 +28,11 @@ jobs:
         env:
           PGPASSWORD: local-only
       - run: node --test staging/kutana_supabase_chat/gateway.test.mjs staging/kutana_supabase_chat/cloudkit.test.mjs
+  apple-client:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcrun swiftc -typecheck -warnings-as-errors staging/kutana_supabase_chat/KutanaSupabaseChatTransport.swift
