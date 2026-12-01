@@ -24,8 +24,9 @@ final class KutanaNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
         let identifier = request.identifier + "|" + action
         Task { @MainActor in
             KutanaNativeAlertActions.shared.receive(event: event, request: identifier, draft: draft)
+            // Confirm the local handoff to iOS; do not hold its callback for network navigation.
+            completionHandler()
         }
-        completionHandler()
     }
     #endif
 
