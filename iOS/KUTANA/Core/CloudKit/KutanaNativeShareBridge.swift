@@ -35,6 +35,16 @@ final class KutanaNativeShareInbox: ObservableObject {
 @MainActor
 final class KutanaNativeShareAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        KutanaRemotePush.shared.accepted(deviceToken)
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        KutanaRemotePush.shared.registrationFailed()
+    }
+
+    func application(_ application: UIApplication,
                      configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let metadata = options.cloudKitShareMetadata { KutanaNativeShareInbox.shared.receive(metadata) }
