@@ -1,6 +1,7 @@
 \set ON_ERROR_STOP true
 \ir quick_application.sql
-do $$
+begin;
+do $
 declare
   a text := repeat('a',64);
   b text := repeat('b',64);
@@ -39,3 +40,4 @@ begin
      or has_schema_privilege('anon','kutana_quick_apply','usage') then raise exception 'PII exposed'; end if;
 end;
 $$;
+rollback;

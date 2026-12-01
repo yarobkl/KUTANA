@@ -1,5 +1,6 @@
 \ir identity_proof.sql
-do $$
+begin;
+do $
 declare
   item uuid := '00000000-0000-4000-8000-000000000056';
 begin
@@ -18,3 +19,4 @@ begin
   end if;
 end;
 $$;
+rollback;

@@ -1,6 +1,7 @@
 \set ON_ERROR_STOP true
 \ir engagement.sql
-do $$
+begin;
+do $
 declare
   a text := repeat('a',64);
   ta text := repeat('d',64);
@@ -44,3 +45,4 @@ begin
   end if;
 end;
 $$;
+rollback;
