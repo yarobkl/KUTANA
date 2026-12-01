@@ -13,8 +13,9 @@ const publicKey=required("SUPABASE_ANON_KEY");
 const serviceKey=required("SUPABASE_SERVICE_ROLE_KEY");
 const env=required("KUTANA_CLOUDKIT_ENVIRONMENT");
 const routedRPCs=new Set(["kutana_chat_issue_proof","kutana_chat_bind_proof","kutana_chat_start_verified"]);
+const appleAPIToken=required("KUTANA_CLOUDKIT_API_TOKEN");
 const appleLookup=createAppleLookup({container:"iCloud.fr.yaroconsulting.kutana",environment:env,
-  keyID:required("KUTANA_CLOUDKIT_KEY_ID"),privateKey:required("KUTANA_CLOUDKIT_PRIVATE_PKCS8")});
+  apiToken:appleAPIToken});
 const fingerprint=createIdentityFingerprint(required("KUTANA_CHAT_FINGERPRINT_SECRET"),env);
 const authenticate=async(token:string)=>{
   const reply=await fetch(base+"/auth/v1/user",{headers:{apikey:publicKey,authorization:"Bearer "+token},
@@ -30,4 +31,4 @@ const callService=async(name:string,args:Record<string,unknown>)=>{
   if(!reply.ok) throw {code:typeof data.code==="string" ? data.code : ""};
   return data;
 };
-Deno.serve(createGateway({authenticate,appleLookup,fingerprint,callService}));
+Deno.serve(createGateway({authenticate,appleLookup,fingerprint,callService,appleAPIToken}));

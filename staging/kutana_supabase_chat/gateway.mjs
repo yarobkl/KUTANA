@@ -1,3 +1,4 @@
+import {isCloudKitUserToken} from "./cloudkit.mjs";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const creatorPattern = /^[A-Za-z0-9_.-]{1,200}$/;
 const uuid = (value) => typeof value === "string" && uuidPattern.test(value);
@@ -38,7 +39,7 @@ function checked(record, name, type) {
  * goes to the configured Apple container/zone, never to a caller-supplied URL.
  * callService() must not be callable from the app and must use a server key.
  */
-export function createGateway({authenticate, appleLookup, fingerprint, callService, now = Date.now}) {
+export function createGateway({authenticate, appleLookup, fingerprint, callService, appleAPIToken, now = Date.now}) {
   return async function handle(request) {
     if (request.method !== "POST") return response(405,{error:"method_not_allowed"});
     const bearer = /^Bearer ([A-Za-z0-9._-]{1,8192})$/.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -53,13 +54,13 @@ export function createGateway({authenticate, appleLookup, fingerprint, callServi
       if (data.action === "challenge") {
         const challenge = await callService("kutana_chat_issue_proof",{p_user:account});
         if (!uuid(challenge)) return response(503,{error:"unavailable"});
-        return response(200,{challenge, recordName:"kchat-"+challenge.toLowerCase()});
+        return response(200,{challenge, recordName:"kchat-"+challenge.toLowerCase(), appleAPIToken});
       }
 
       if (data.action === "bind") {
-        if (!uuid(data.challenge)) return response(400,{error:"invalid_request"});
+        if (!uuid(data.challenge) || !isCloudKitUserToken(data.webAuthToken)) return response(400,{error:"invalid_request"});
         const name = "kchat-"+data.challenge.toLowerCase();
-        const proof = await appleLookup(name,["proofVersion"]);
+        const proof = await appleLookup(name,["proofVersion"],data.webAuthToken);
         const owner = creator(proof);
         const createdAt = proof?.created?.timestamp;
         const age = typeof createdAt === "number" ? now() - createdAt : Number.NaN;

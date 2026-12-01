@@ -53,6 +53,7 @@ struct KutanaSupabaseChatTransport: Sendable {
     private struct Challenge: Decodable {
         let challenge: UUID
         let recordName: String
+        let appleAPIToken: String
     }
     private struct Binding: Decodable { let linked: Bool }
     private struct Confirmation: Decodable { let message: Message }
@@ -100,7 +101,8 @@ struct KutanaSupabaseChatTransport: Sendable {
         guard challenge.recordName == "kchat-" + challenge.challenge.uuidString.lowercased() else {
             throw Failure.invalidResponse
         }
-        let db = CKContainer(identifier: "iCloud.fr.yaroconsulting.kutana").publicCloudDatabase
+        let container = CKContainer(identifier: "iCloud.fr.yaroconsulting.kutana")
+        let db = container.publicCloudDatabase
         let proof = CKRecord(recordType: "ChatIdentityProof",
                              recordID: .init(recordName: challenge.recordName))
         proof["proofVersion"] = NSNumber(value: 1)
@@ -108,7 +110,15 @@ struct KutanaSupabaseChatTransport: Sendable {
         guard saved.recordID == proof.recordID else { throw Failure.invalidResponse }
         let result: Binding
         do {
-            result = try await gateway(["action": "bind", "challenge": challenge.challenge.uuidString], session: session)
+            guard !challenge.appleAPIToken.isEmpty else { throw Failure.configuration }
+            let webAuthToken: String = try await withCheckedThrowingContinuation { continuation in
+                let operation = CKFetchWebAuthTokenOperation(apiToken: challenge.appleAPIToken)
+                operation.fetchWebAuthTokenResultBlock = { continuation.resume(with: $0) }
+                operation.qualityOfService = .userInitiated
+                container.privateCloudDatabase.add(operation)
+            }
+            result = try await gateway(["action": "bind", "challenge": challenge.challenge.uuidString,
+                                        "webAuthToken": webAuthToken], session: session)
         } catch {
             _ = try? await db.deleteRecord(withID: saved.recordID)
             throw error

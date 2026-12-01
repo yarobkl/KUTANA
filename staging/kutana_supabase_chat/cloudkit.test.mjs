@@ -1,27 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createPublicKey, createHash, verify, generateKeyPairSync} from "node:crypto";
 import {createAppleLookup,createIdentityFingerprint} from "./cloudkit.mjs";
 const name="00000000-0000-4000-8000-000000000001";
-test("signs a fixed CloudKit endpoint and requests only public catalog metadata",async ()=>{
-  const {publicKey,privateKey}=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+test("limits the Apple token to reading its owner's proof, and reads public listings anonymously",async ()=>{
+  const calls=[];
   const lookup=createAppleLookup({container:"iCloud.fr.yaroconsulting.kutana",environment:"development",
-    privateKey:privateKey.export({format:"pem",type:"pkcs8"}),keyID:"test-key",now:()=>1800000000123,
-    fetcher:async(url,request)=>{
+    apiToken:"test-key",fetcher:async(url,request)=>{
       const parsed=new URL(url);
       assert.equal(parsed.origin,"https://api.apple-cloudkit.com");
       assert.equal(parsed.pathname,"/database/1/iCloud.fr.yaroconsulting.kutana/development/public/records/lookup");
+      assert.equal(parsed.searchParams.get("ckAPIToken"),"test-key");
       assert.equal(request.redirect,"error");
-      const date=request.headers["X-Apple-CloudKit-Request-ISO8601Date"];
-      assert.ok(date.endsWith("Z")&&!date.includes("."));
-      const digest=createHash("sha256").update(request.body).digest("base64");
-      const signature=Buffer.from(request.headers["X-Apple-CloudKit-Request-SignatureV1"],"base64");
-      assert.equal(verify("sha256",Buffer.from(date+":"+digest+":"+parsed.pathname),createPublicKey(publicKey.export({type:"spki",format:"pem"})),signature),true);
-      assert.deepEqual(JSON.parse(request.body),{records:[{recordName:name}],desiredKeys:["state","expiresAt"]});
+      calls.push([parsed.searchParams.get("ckWebAuthToken"),JSON.parse(request.body)]);
       return Response.json({records:[{recordName:name}]});
     }});
-  assert.equal((await lookup(name,["state","expiresAt"])).recordName,name);
+  await lookup(name,["state","expiresAt"]);
+  await lookup("kchat-"+name,["proofVersion"],"once+/=");
+  assert.deepEqual(calls,[[null,{records:[{recordName:name}],desiredKeys:["state","expiresAt"]}],
+    ["once+/=",{records:[{recordName:"kchat-"+name}],desiredKeys:["proofVersion"]}]]);
+  await assert.rejects(lookup(name,["state","expiresAt"],"once"),/Invalid lookup/);
   await assert.rejects(lookup(name,["cv"]),/Invalid lookup/);
+  await assert.rejects(lookup("kchat-"+name,["proofVersion"]),/Invalid lookup/);
 });
 test("CloudKit identity mapping is stable and separated by environment",async ()=>{
   const secret=Buffer.alloc(32,7).toString("base64");
