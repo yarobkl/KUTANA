@@ -1,0 +1,48 @@
+name: KUTANA native quick application QA
+on:
+  push:
+    branches: [fix/kutana-quick-application-20261201]
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 4s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/test.sql
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/quick_application.test.sql
+        env:
+          PGPASSWORD: local-only
+      - run: node --test staging/kutana_chat_auto/gateway.test.mjs staging/kutana_chat_auto/quick_application.test.mjs
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Verify native CV path with fixture only
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          xcrun simctl boot "$device" || true
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testVerifiedPDFShowsProminentSendButtonAndRequiresIntent \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testSyntheticPDFStaysLocallyVerifiedWhenApplyingToOwnOfferIsBlocked \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testQuickApplicationUsesProfileAndRequiresPhoneWithoutCV \
+            CODE_SIGNING_ALLOWED=NO test

@@ -61,6 +61,7 @@ struct KutanaCloudPreview: View {
     private struct NativePrivateSheet: Identifiable {
         enum Content {
             case application(JobRecord, String)
+            case quickApplication(JobRecord, String, Bool)
             case chat(UUID, CKRecord.ID)
             case receivedCV(KutanaNativeShareInbox.Invitation, String)
         }
@@ -1086,6 +1087,28 @@ struct KutanaCloudPreview: View {
         guard chatLatencyFixture || signedIn(as: profileKey), let session = prepareDirectChat() else { return }
         chatDestination = .init(listing: listing, profile: profileKey, session: session)
     }
+    private var quickApplyEnabled: Bool {
+        directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaQuickApplicationEnabled") as? Bool == true
+    }
+
+    private var quickApplyFixture: Bool {
+        #if targetEnvironment(simulator)
+        applicationPDFUITest && ProcessInfo.processInfo.arguments.contains("-kutanaQuickApplyUITest")
+        #else
+        false
+        #endif
+    }
+
+    @MainActor private func quickApplication(_ job: JobRecord) {
+        if quickApplyFixture {
+            privateSheet = .init(content: .quickApplication(job, Self.applicationFixtureProfile, true))
+        } else if let key = appleSession.profileKey, signedIn(as: key) {
+            privateSheet = .init(content: .quickApplication(job, key, false))
+        } else {
+            tab = .account
+        }
+    }
+
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
         case .application(let job, let key):
@@ -1094,6 +1117,10 @@ struct KutanaCloudPreview: View {
                                         expectedProfileKey: key, useSyntheticPDF: fixture) { candidate in
                 fixture ? candidate == Self.applicationFixtureProfile : signedIn(as: candidate)
             }
+        case .quickApplication(let job, let key, let fixture):
+            KutanaQuickApplication(jobID: job.id, title: job.title, profile: key,
+                transport: directChatKey.flatMap { try? KutanaSupabaseChatTransport(publishableKey: $0) },
+                isCurrent: { fixture || signedIn(as: key) }, fixture: fixture)
         case .chat(let id, let account):
             NavigationStack {
                 if let thread = threads.threads.first(where: { $0.id == id }) {
@@ -1203,16 +1230,39 @@ struct KutanaCloudPreview: View {
                 Section(heading) { Text(description).textSelection(.enabled) }
                 #if KUTANA_NATIVE_CANDIDATE
                 detailStatistics(id: id, action: nativeAction, ownerScope: ownerScope)
+                if let ownerScope, myPublicationsProfile == ownerScope.profile, case .job? = nativeAction,
+                   quickApplyEnabled, let key = directChatKey, let transport = try? KutanaSupabaseChatTransport(publishableKey: key) {
+                    Section {
+                        NavigationLink("Candidatures rapides") {
+                            KutanaQuickApplicationsInbox(jobID: id, transport: transport,
+                                isCurrent: { signedIn(as: ownerScope.profile) })
+                        }
+                    }
+                }
                 if ownerScope == nil, let nativeAction {
                     Section {
                         switch nativeAction {
                         case .job:
-                            Button {
-                                Task { await openPrivateContact(nativeAction) }
-                            } label: {
-                                Label("Postuler avec un CV", systemImage: "doc.badge.plus")
+                            VStack(spacing: 10) {
+                                Button {
+                                    Task { await openPrivateContact(nativeAction) }
+                                } label: {
+                                    Label("Postuler avec un CV", systemImage: "doc.badge.plus")
+                                        .font(.body.weight(.semibold))
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("kutana-open-application")
+                                if case .job(let job) = nativeAction, quickApplyEnabled || quickApplyFixture {
+                                    Button { quickApplication(job) } label: {
+                                        Label("Candidature rapide", systemImage: "bolt")
+                                            .font(.body.weight(.semibold))
+                                            .frame(maxWidth: .infinity, minHeight: 44)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("kutana-quick-application")
+                                }
                             }
-                            .accessibilityIdentifier("kutana-open-application")
                             if !publicationAuthorized && !applicationPDFUITest {
                                 Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
                                     .font(.footnote).foregroundStyle(.secondary)
@@ -1465,3 +1515,4 @@ struct KutanaCloudPreview: View {
     }
 }
 #endif
+

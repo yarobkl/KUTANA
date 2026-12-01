@@ -94,6 +94,31 @@ struct KutanaSupabaseChatTransport: Sendable {
         try await request(["action":"messages","reference":thread.uuidString], session: session)
     }
 
+    struct QuickReceipt: Decodable, Sendable {
+        let submitted: Bool
+        let alreadySubmitted: Bool
+    }
+    struct QuickApplicant: Decodable, Sendable {
+        let givenName: String
+        let familyName: String
+        let phone: String
+        let receivedAt: String
+    }
+
+    func quickApply(job: UUID, given: String, family: String, phone: String,
+                    session: Session) async throws -> QuickReceipt {
+        let receipt: QuickReceipt = try await request(["action":"quick_apply","reference":job.uuidString,
+             "given_name":given,"family_name":family,"phone":phone], session: session)
+        guard receipt.submitted else { throw Failure.invalidResponse }
+        return receipt
+    }
+
+    func quickApplications(job: UUID, before: String?, session: Session) async throws -> [QuickApplicant] {
+        var payload = ["action":"quick_applications","reference":job.uuidString]
+        if let before { payload["before"] = before }
+        return try await request(payload, session: session)
+    }
+
     private func request<T: Decodable>(_ body: [String: String], session: Session? = nil) async throws -> T {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] == "configuration" ? 5 : 10)
         request.httpMethod = "POST"
@@ -110,3 +135,4 @@ struct KutanaSupabaseChatTransport: Sendable {
         return try decoder.decode(T.self, from: data)
     }
 }
+
