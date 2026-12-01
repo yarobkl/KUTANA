@@ -331,8 +331,31 @@ import UniformTypeIdentifiers
                                                           maximumBytes: 180_000)
         let galleryBytes = try KutanaCloudListingMedia.read(publicListing["photo1"] as? CKAsset, maximumBytes: 1_500_000)
         precondition(coverBytes == photo.thumbnail && galleryBytes == photo.jpeg)
+        let completeGallery = try KutanaCloudListingMedia.readGallery(from: publicListing)
+        precondition(completeGallery == [photo.jpeg])
+        // An invalid second asset must not erase the first photo.
+        guard let mediaDirectory else { fatalError("Missing staging directory") }
+        let corrupt = mediaDirectory.appendingPathComponent("corrupt.jpg")
+        try Data("invalid".utf8).write(to: corrupt)
+        publicListing[KutanaCloudListingMedia.countKey] = NSNumber(value: 2)
+        publicListing["photo2"] = CKAsset(fileURL: corrupt)
+        let partialGallery = try KutanaCloudListingMedia.readGallery(from: publicListing)
+        precondition(partialGallery == [photo.jpeg])
+        publicListing["photo1"] = nil
+        let fallbackGallery = try KutanaCloudListingMedia.readGallery(from: publicListing)
+        precondition(fallbackGallery == [photo.thumbnail])
+        publicListing[KutanaCloudListingMedia.coverKey] = nil
+        do {
+            _ = try KutanaCloudListingMedia.readGallery(from: publicListing)
+            fatalError("Unreadable photos should permit retry, not appear absent")
+        } catch KutanaCloudListingMedia.MediaError.invalidAsset {}
+        // Restore the contract fixture for later unrelated tests.
+        publicListing[KutanaCloudListingMedia.countKey] = NSNumber(value: 1)
+        publicListing["photo1"] = CKAsset(fileURL: mediaDirectory.appendingPathComponent("photo1.jpg"))
+        publicListing["photo2"] = nil
+        publicListing[KutanaCloudListingMedia.coverKey] = CKAsset(fileURL: mediaDirectory.appendingPathComponent("coverPhoto.jpg"))
         KutanaCloudListingMedia.remove(mediaDirectory)
-        if let mediaDirectory { precondition(!FileManager.default.fileExists(atPath: mediaDirectory.path)) }
+        precondition(!FileManager.default.fileExists(atPath: mediaDirectory.path))
         context.setFillColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
         let secondFixture = NSMutableData()

@@ -3,9 +3,6 @@ import SwiftUI
 import AuthenticationServices
 import CloudKit
 import os
-#if targetEnvironment(simulator)
-import Darwin
-#endif
 
 /// Development catalogue. No legacy backend, private data or demo records
 /// are loaded. Publication and invitations remain disconnected from this UI.
@@ -22,6 +19,9 @@ struct KutanaCloudPreview: View {
     @State private var fixtureSignedIn = false
     @State private var fixtureListingPendingID: UUID?
     @State private var fixtureJobPendingID: UUID?
+    #if targetEnvironment(simulator)
+    @State private var fixtureReceiptGate = 0
+    #endif
     // Marketplace fixture timing is unchanged by the job receipt test gate.
     private static let publicationFixtureDelay: Duration = .seconds(10)
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
@@ -276,39 +276,26 @@ struct KutanaCloudPreview: View {
         return KutanaJobPublisherSheet(auth: publicationAuth, refresh: {}, send: { review, _ in
             try verifyJobFixture(review)
             if delayed {
-                try await Self.waitForPublicationFixture("sending")
+                try await waitForPublicationFixture(step: 1)
                 fixtureJobPendingID = review.id
                 throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
             }
         }, check: { id, _ in
-            if delayed { try await Self.waitForPublicationFixture("checking") }
+            if delayed { try await waitForPublicationFixture(step: 2) }
             return delayed && id == fixtureJobPendingID ? .published : .unresolved
         })
     }
 
-    // A simulator-only fixture, reached only by the synthetic catalogue.
-    // Wait for XCTest to assert the UI state instead of racing its AX snapshot.
-    private static func waitForPublicationFixture(_ stage: String) async throws {
+    // Simulator automation releases each mock response only after it has seen
+    // the corresponding progress state. This never runs for real publications.
+    @MainActor private func waitForPublicationFixture(step: Int) async throws {
         #if targetEnvironment(simulator)
-        guard let raw = ProcessInfo.processInfo.environment["KUTANA_QA_PUBLICATION_GATE"],
-              let gate = UUID(uuidString: raw) else { throw CocoaError(.fileReadUnknown) }
-        let name = "fr.yaroconsulting.kutana.qa.publication.\(gate.uuidString).\(stage)"
-        var subscription: Int32 = -1
-        guard name.withCString({ notify_register_check($0, &subscription) }) == 0 else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        defer { _ = notify_cancel(subscription) }
-        var signal: Int32 = 0
-        // Darwin intentionally reports the first check as positive.
-        guard notify_check(subscription, &signal) == 0 else { throw CocoaError(.fileReadUnknown) }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(90))
-        while clock.now < deadline {
-            try Task.checkCancellation()
-            guard notify_check(subscription, &signal) == 0 else { throw CocoaError(.fileReadUnknown) }
-            if signal != 0 { return }
+        while fixtureReceiptGate < step && clock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
+        if fixtureReceiptGate >= step { return }
         #endif
         throw CocoaError(.fileReadUnknown)
     }
@@ -382,7 +369,21 @@ struct KutanaCloudPreview: View {
                 #endif
             }
             #if KUTANA_NATIVE_CANDIDATE
-            .sheet(item: $jobPublisher) { _ in jobPublicationSheet }
+            .sheet(item: $jobPublisher) { _ in
+                jobPublicationSheet
+                #if targetEnvironment(simulator)
+                    .overlay(alignment: .topTrailing) {
+                        if publishingTest, ProcessInfo.processInfo.arguments.contains("-kutanaPublicationDelayed"),
+                           fixtureReceiptGate < 2 {
+                            Button("Réponse simulée") { fixtureReceiptGate += 1 }
+                                .buttonStyle(.bordered)
+                                .padding(.trailing, 8)
+                                .padding(.top, 4)
+                                .accessibilityIdentifier("kutana-qa-release-publication")
+                        }
+                    }
+                #endif
+            }
             #endif
             .refreshable { await loadJobs() }
             .task(id: [jobSearch, contract ?? ""]) {
@@ -1077,7 +1078,10 @@ struct KutanaCloudPreview: View {
            KutanaCatalogueFixtures.listings.first?.id == id {
             return {
                 try await Task.sleep(for: .seconds(2))
-                return []
+                guard let photo = Data(base64Encoded: "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAwADADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAQF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AkBYygAAAAAAAAAAAAAAAH//Z") else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return [photo, photo]
             }
         }
         #endif

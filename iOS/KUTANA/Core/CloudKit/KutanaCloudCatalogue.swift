@@ -113,17 +113,9 @@ actor KutanaCloudCatalogue {
     /// Gallery bytes are fetched on the detail screen only, for currently public listings.
     func listingGallery(id: UUID, now: Date = .now) async throws -> [Data] {
         let key = CKRecord.ID(recordName: id.uuidString.lowercased())
-        let publicKeys = ["state", "expiresAt", KutanaCloudListingMedia.countKey]
-        let metadata = try await database.records(for: [key], desiredKeys: publicKeys)
-        guard let record = try metadata[key]?.get(), isVisibleListing(record, now: now),
-              let count = record[KutanaCloudListingMedia.countKey] as? Int,
-              (1...KutanaCloudListingMedia.imageKeys.count).contains(count) else { return [] }
-        let imageKeys = Array(KutanaCloudListingMedia.imageKeys.prefix(count))
-        let metadataWithImages = try await database.records(for: [key], desiredKeys: publicKeys + imageKeys)
-        guard let withImages = try metadataWithImages[key]?.get(), isVisibleListing(withImages, now: now) else { return [] }
-        return try imageKeys.compactMap { key in
-            try KutanaCloudListingMedia.read(withImages[key] as? CKAsset, maximumBytes: 1_500_000)
-        }
+        let result = try await database.records(for: [key], desiredKeys: KutanaCloudListingMedia.galleryKeys)
+        guard let record = try result[key]?.get(), isVisibleListing(record, now: now) else { return [] }
+        return try KutanaCloudListingMedia.readGallery(from: record)
     }
 
     func listingCover(id: UUID, now: Date = .now) async throws -> Data? {

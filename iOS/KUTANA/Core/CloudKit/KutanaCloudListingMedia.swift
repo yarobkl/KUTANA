@@ -9,6 +9,25 @@ enum KutanaCloudListingMedia {
     static let countKey = "photoCount"
     static let imageKeys = (1...KutanaListingPhotoDraft.maximumCount).map { "photo\($0)" }
 
+    static let galleryKeys = ["state", "expiresAt", countKey, coverKey] + imageKeys
+
+    /// A missing or unreadable asset cannot hide remaining valid photos.
+    /// Keep publication order and use the cover only if there are no originals.
+    static func readGallery(from record: CKRecord) throws -> [Data] {
+        let count = record[countKey] as? Int ?? 0
+        let photos: [Data] = imageKeys.compactMap { key in
+            try? read(record[key] as? CKAsset, maximumBytes: 1_500_000)
+        }
+        if !photos.isEmpty { return photos }
+        if let cover = try? read(record[coverKey] as? CKAsset, maximumBytes: 180_000) {
+            return [cover]
+        }
+        if count > 0 || record[coverKey] != nil || imageKeys.contains(where: { record[$0] != nil }) {
+            throw MediaError.invalidAsset
+        }
+        return []
+    }
+
     /// The caller must keep this scope open until CloudKit finishes reading.
     /// These are fresh encodes, not URLs to the original device photos.
     static func prepare(_ photos: [KutanaListingPhotoDraft], for record: CKRecord) throws -> URL? {
