@@ -94,8 +94,22 @@ struct KutanaSupabaseChatTransport: Sendable {
         try await request(["action":"messages","reference":thread.uuidString], session: session)
     }
 
-    private func request<T: Decodable>(_ body: [String: String], session: Session? = nil) async throws -> T {
-        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] == "configuration" ? 5 : 10)
+    struct Engagement: Decodable, Sendable {
+        let views: Int
+        let favorites: Int
+        let isFavorite: Bool?
+    }
+
+    func engagement(_ publication: UUID, kind: String, operation: String,
+                    favorite: Bool? = nil, session: Session? = nil) async throws -> Engagement {
+        var payload: [String: any Sendable] = ["action": "engagement", "reference": publication.uuidString,
+                                                  "kind": kind, "operation": operation]
+        if let favorite { payload["favorite"] = favorite }
+        return try await request(payload, session: session)
+    }
+
+    private func request<T: Decodable>(_ body: [String: any Sendable], session: Session? = nil) async throws -> T {
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] as? String == "configuration" ? 5 : 10)
         request.httpMethod = "POST"
         request.setValue(publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -110,3 +124,4 @@ struct KutanaSupabaseChatTransport: Sendable {
         return try decoder.decode(T.self, from: data)
     }
 }
+

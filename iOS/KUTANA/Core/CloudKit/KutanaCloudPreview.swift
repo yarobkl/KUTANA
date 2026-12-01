@@ -45,6 +45,62 @@ struct KutanaCloudPreview: View {
         #endif
     }
     @State private var directChat: KutanaDirectChatSession?
+    private struct EngagementKey: Hashable { let id: UUID; let kind: String }
+    private struct EngagementLoad: Hashable { let key: EngagementKey; let profile: String? }
+    @State private var engagementRows: [EngagementKey: KutanaSupabaseChatTransport.Engagement] = [:]
+    @State private var favoriteWrites: Set<EngagementKey> = []
+    @State private var favoriteRevisions: [EngagementKey: UUID] = [:]
+    @State private var engagementError = false
+
+    @MainActor private func loadEngagement(_ key: EngagementKey, profile: String?, countView: Bool) async {
+        guard catalogue != nil, let apiKey = directChatKey,
+              let transport = try? KutanaSupabaseChatTransport(publishableKey: apiKey) else { return }
+        let revision = favoriteRevisions[key]
+        let operation = countView && profile != nil ? "view" : "stats"
+        let snapshot: KutanaSupabaseChatTransport.Engagement?
+        if let profile, signedIn(as: profile), let session = try? await transport.signInSilently(),
+           !Task.isCancelled, signedIn(as: profile) {
+            snapshot = try? await transport.engagement(key.id, kind: key.kind, operation: operation, session: session)
+        } else {
+            snapshot = try? await transport.engagement(key.id, kind: key.kind, operation: "stats")
+        }
+        guard !Task.isCancelled, profile == appleSession.profileKey, let snapshot else { return }
+        let previous = engagementRows[key]
+        let useFavorites = revision == favoriteRevisions[key] && !favoriteWrites.contains(key)
+        engagementRows[key] = .init(views: max(snapshot.views, previous?.views ?? 0),
+                                    favorites: useFavorites ? snapshot.favorites : (previous?.favorites ?? snapshot.favorites),
+                                    isFavorite: useFavorites ? snapshot.isFavorite : previous?.isFavorite)
+    }
+
+    @MainActor private func updateFavorite(_ key: EngagementKey, desired: Bool, profile: String,
+                                           bookmarks: Binding<String>) async {
+        guard let apiKey = directChatKey, let transport = try? KutanaSupabaseChatTransport(publishableKey: apiKey),
+              signedIn(as: profile), !favoriteWrites.contains(key) else { return }
+        favoriteWrites.insert(key)
+        favoriteRevisions[key] = UUID()
+        defer { favoriteWrites.remove(key) }
+        do {
+            let session = try await transport.signInSilently()
+            guard signedIn(as: profile) else { return }
+            let snapshot = try await transport.engagement(key.id, kind: key.kind, operation: "favorite",
+                                                          favorite: desired, session: session)
+            guard signedIn(as: profile) else { return }
+            let views = max(snapshot.views, engagementRows[key]?.views ?? 0)
+            engagementRows[key] = .init(views: views, favorites: snapshot.favorites, isFavorite: snapshot.isFavorite)
+            setBookmark(id: key.id, active: desired, in: bookmarks)
+        } catch {
+            if signedIn(as: profile) { engagementError = true }
+        }
+    }
+
+    private func engagementKey(_ id: UUID, _ action: NativeDetailAction?) -> EngagementKey? {
+        switch action {
+        case .job?: .init(id: id, kind: "job")
+        case .listing?: .init(id: id, kind: "listing")
+        case nil: nil
+        }
+    }
+
     @Environment(\.scenePhase) private var chatScenePhase
     @State private var jobPublisher: JobPublisher?
     private struct JobPublisher: Identifiable { let id: String }
@@ -276,6 +332,13 @@ struct KutanaCloudPreview: View {
                 threads.load(profileKey: key, account: account)
             }
         }
+        .alert("Favori non confirmé", isPresented: $engagementError) {
+            Button("OK", role: .cancel) {}
+        } message: { Text("Réessaie dans un instant.") }
+        .onChange(of: appleSession.profileKey) { _, _ in
+            engagementRows.removeAll()
+            favoriteRevisions.removeAll()
+        }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
                 directChat?.clear(profileKey: nil); directChat = nil; chatDestination = nil
@@ -361,7 +424,7 @@ struct KutanaCloudPreview: View {
                                     jobCard(job)
                                 }
                                 .accessibilityIdentifier("kutana-job-\(job.id.uuidString)")
-                                bookmarkControl(id: job.id, bookmarks: $savedJobs, title: job.title)
+                                bookmarkControl(id: job.id, bookmarks: $savedJobs, title: job.title, kind: "job")
                             }
                         }
                     }
@@ -449,7 +512,7 @@ struct KutanaCloudPreview: View {
                                     listingCard(item)
                                 }
                                 .accessibilityIdentifier("kutana-market-listing-\(item.id.uuidString)")
-                                bookmarkControl(id: item.id, bookmarks: $savedListings, title: item.title)
+                                bookmarkControl(id: item.id, bookmarks: $savedListings, title: item.title, kind: "listing")
                             }
                         }
                     }
@@ -763,9 +826,9 @@ struct KutanaCloudPreview: View {
             isMarket: true, coverID: (listing.photo_count ?? 0) > 0 ? listing.id : nil)
     }
 
-    private func bookmarkControl(id: UUID, bookmarks: Binding<String>, title: String) -> some View {
-        let active = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
-        return Button { toggleBookmark(id: id, in: bookmarks) } label: {
+    private func bookmarkControl(id: UUID, bookmarks: Binding<String>, title: String, kind: String) -> some View {
+        let active = isBookmarked(id: id, kind: kind, in: bookmarks)
+        return Button { toggleBookmark(id: id, kind: kind, in: bookmarks) } label: {
             Image(systemName: active ? "heart.fill" : "heart")
                 .font(.body.weight(.medium))
                 .frame(width: 44, height: 44)
@@ -777,10 +840,29 @@ struct KutanaCloudPreview: View {
         .accessibilityIdentifier("kutana-quick-favorite-\(id.uuidString)")
     }
 
-    private func toggleBookmark(id: UUID, in bookmarks: Binding<String>) {
+    private func isBookmarked(id: UUID, kind: String, in bookmarks: Binding<String>) -> Bool {
+        #if KUTANA_NATIVE_CANDIDATE
+        if let active = engagementRows[.init(id: id, kind: kind)]?.isFavorite { return active }
+        #endif
+        return bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
+    }
+
+    private func toggleBookmark(id: UUID, kind: String, in bookmarks: Binding<String>) {
+        let desired = !isBookmarked(id: id, kind: kind, in: bookmarks)
+        #if KUTANA_NATIVE_CANDIDATE
+        if catalogue != nil, directChatKey != nil, let profile = appleSession.profileKey, signedIn(as: profile) {
+            let key = EngagementKey(id: id, kind: kind)
+            Task { await updateFavorite(key, desired: desired, profile: profile, bookmarks: bookmarks) }
+            return
+        }
+        #endif
+        setBookmark(id: id, active: desired, in: bookmarks)
+    }
+
+    private func setBookmark(id: UUID, active: Bool, in bookmarks: Binding<String>) {
         let key = id.uuidString
         var current = bookmarkIDs(bookmarks.wrappedValue)
-        if !current.insert(key).inserted { current.remove(key) }
+        if active { current.insert(key) } else { current.remove(key) }
         bookmarks.wrappedValue = current.sorted().joined(separator: ",")
     }
 
@@ -1141,8 +1223,9 @@ struct KutanaCloudPreview: View {
     #if KUTANA_NATIVE_CANDIDATE
     private func detailStatistics(id: UUID, action: NativeDetailAction?,
                                   ownerScope: (account: CKRecord.ID, profile: String)?) -> some View {
-        Section("Statistiques") {
-            KutanaPublicPublicationStats()
+        let snapshot = engagementKey(id, action).flatMap { engagementRows[$0] }
+        return Section("Statistiques") {
+            KutanaPublicPublicationStats(views: snapshot?.views, favorites: snapshot?.favorites)
             if let ownerScope, myPublicationsProfile == ownerScope.profile, case .job? = action {
                 KutanaImportedApplicationCount(jobID: id, expectedOwner: ownerScope.account,
                                                isCurrentSession: { myPublicationsProfile == ownerScope.profile },
@@ -1175,7 +1258,8 @@ struct KutanaCloudPreview: View {
                         id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false,
                         contact: KutanaContactPolicy.Target? = nil, nativeAction: NativeDetailAction? = nil,
                         ownerScope: (account: CKRecord.ID, profile: String)? = nil) -> some View {
-        let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
+        let kind = heading == "L’offre" ? "job" : "listing"
+        let bookmarked = isBookmarked(id: id, kind: kind, in: bookmarks)
         let galleryLoader = detailGalleryLoader(id: id, hasPhotos: hasPhotos)
         return KutanaDetailGalleryHost(id: id, loader: galleryLoader) { gallery in
             List {
@@ -1238,6 +1322,10 @@ struct KutanaCloudPreview: View {
             }
         }
         #if KUTANA_NATIVE_CANDIDATE
+        .task(id: engagementKey(id, nativeAction).map { EngagementLoad(key: $0, profile: appleSession.profileKey) }) {
+            guard let key = engagementKey(id, nativeAction) else { return }
+            await loadEngagement(key, profile: appleSession.profileKey, countView: ownerScope == nil)
+        }
         .task(id: ownerScope == nil ? sellerKey(for: nativeAction) : nil) {
             guard ownerScope == nil, let key = sellerKey(for: nativeAction) else { return }
             await verifyListingSeller(key)
@@ -1245,7 +1333,7 @@ struct KutanaCloudPreview: View {
         #endif
         .safeAreaInset(edge: .bottom) {
             Button {
-                toggleBookmark(id: id, in: bookmarks)
+                toggleBookmark(id: id, kind: kind, in: bookmarks)
             } label: {
                 Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
                       systemImage: bookmarked ? "heart.fill" : "heart")
@@ -1259,7 +1347,7 @@ struct KutanaCloudPreview: View {
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: bookmarked)
             .accessibilityIdentifier("kutana-save-favorite")
-            .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Garde cette fiche sur cet iPhone")
+            .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Ajoute cette fiche à tes favoris")
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
             .background(.bar)
@@ -1465,3 +1553,4 @@ struct KutanaCloudPreview: View {
     }
 }
 #endif
+

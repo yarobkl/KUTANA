@@ -12,7 +12,7 @@ const apiToken=get(environment==="production"?"KUTANA_CLOUDKIT_PRODUCTION_API_TO
 const key=get("SUPABASE_SERVICE_ROLE_KEY");
 const apple=appleReader({environment,apiToken});
 const fingerprint=createIdentityFingerprint(get("KUTANA_CHAT_FINGERPRINT_SECRET"),environment);
-const names=new Set(["kutana_chat_auto_session","kutana_chat_auto_access"]);
+const names=new Set(["kutana_chat_auto_session","kutana_chat_auto_access","kutana_publication_engagement"]);
 const rpc=async(name:string,args:Record<string,unknown>)=>{
   if(!names.has(name))throw new Error("Wrong function");
   const r=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",body:JSON.stringify(args),redirect:"error",
@@ -22,3 +22,4 @@ const rpc=async(name:string,args:Record<string,unknown>)=>{
   return data;
 };
 Deno.serve(gateway({apple,apiToken,fingerprint,rpc}));
+

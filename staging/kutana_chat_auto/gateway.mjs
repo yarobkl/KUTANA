@@ -40,15 +40,18 @@ export function appleReader({environment,apiToken,fetcher=fetch}) {
       const n=r?.users?.length===1?r.users[0]?.userRecordName:null;
       return !r?.serverErrorCode&&appleUser(n)?n:null;
     },
-    async listing(id,now=Date.now()) {
+    async listing(id,now=Date.now()) { return this.publication(id,"listing",now); },
+    async publication(id,kind,now=Date.now()) {
+      const recordType={job:"PublicJob",listing:"PublicListing"}[kind];
+      if(!recordType)return null;
       if(!uuid(id))return null;
       const name=id.toLowerCase();
       const r=await read("records/lookup",{records:[{recordName:name}],desiredKeys:["state","expiresAt","title"]},null);
       const v=r?.records?.length===1?r.records[0]:null;
       const owner=v?.created?.userRecordName;
-      if(v?.recordName!==name||v?.recordType!=="PublicListing"||v?.deleted||v?.serverErrorCode||
+      if(v?.recordName!==name||v?.recordType!==recordType||v?.deleted||v?.serverErrorCode||
         (v?.zoneID&&v.zoneID.zoneName!=="_defaultZone")||!appleUser(owner)||v?.fields?.state?.value!=="published"||
-        typeof v?.fields?.expiresAt?.value!=="number"||v.fields.expiresAt.value<=now)return null;
+        (kind==="listing"&&(typeof v?.fields?.expiresAt?.value!=="number"||v.fields.expiresAt.value<=now)))return null;
       const title=v.fields.title?.value;
       return {owner,title:typeof title==="string"?[...title].slice(0,80).join(""):null};
     }
@@ -72,6 +75,22 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
         return response(200,{token:secret,expires_in:900});
       }
       const secret=/^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("authorization")??"")?.[1];
+      if(input.action==="engagement"){
+        if(!uuid(input.reference)||!["job","listing"].includes(input.kind)||
+          !["stats","view","favorite"].includes(input.operation)||
+          (input.operation==="favorite"?typeof input.favorite!=="boolean":input.favorite!==undefined))
+          return response(400,{error:"invalid_request"});
+        const hasAuth=req.headers.has("authorization");
+        if(!secret&&(hasAuth||input.operation!=="stats"))return response(401,{error:"bad_session"});
+        const d=secret?await digest(secret):null;
+        if(d&&await rpc("kutana_chat_auto_access",{p_digest:d,p_action:"validate"})!==true)
+          return response(401,{error:"bad_session"});
+        const publication=await apple.publication(input.reference,input.kind);
+        if(!publication)return response(404,{error:"publication_unavailable"});
+        return response(200,await rpc("kutana_publication_engagement",{p_kind:input.kind,
+          p_reference:input.reference,p_action:input.operation,p_digest:d,
+          p_owner:await fingerprint(publication.owner),p_favorite:input.favorite??null}));
+      }
       if(!secret)return response(401,{error:"bad_session"});
       const opts={p_digest:await digest(secret),p_action:input.action};
       if(input.action==="open_listing"||input.action==="send_listing"){
@@ -108,3 +127,4 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
     }
   };
 }
+
