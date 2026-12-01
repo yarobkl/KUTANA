@@ -12,6 +12,7 @@ struct KutanaDirectChatScreen: View {
     let profileKey: String
     let isCurrentProfile: () -> Bool
     @ObservedObject var identity: KutanaDirectChatSession
+    var offlineFixture = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
     @State private var activeThread: UUID?
@@ -28,7 +29,11 @@ struct KutanaDirectChatScreen: View {
     var body: some View {
         NavigationStack {
             Group {
-                if active, conversation {
+                if !isCurrentProfile() {
+                    ContentUnavailableView("Conversation fermée", systemImage: "lock")
+                } else if lifecycle != .active {
+                    ContentUnavailableView("Messagerie privée", systemImage: "bubble.left")
+                } else if conversation {
                     conversationView(identity.session)
                 } else {
                     List {
@@ -62,11 +67,11 @@ struct KutanaDirectChatScreen: View {
                 }
             }
             .task(id: lifecycle == .active ? profileKey : nil) {
-                guard active else { return }
+                guard active, !offlineFixture else { return }
                 await identity.restore(profileKey: profileKey)
             }
             .task(id: Refresh(active: active, thread: activeThread, account: identity.session?.id)) {
-                guard active, identity.session != nil else { return }
+                guard active, !offlineFixture, identity.session != nil else { return }
                 while !Task.isCancelled {
                     await identity.restore(profileKey: profileKey)
                     await load()
@@ -103,7 +108,7 @@ struct KutanaDirectChatScreen: View {
                 Text(issue).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Réessayer") { Task { await identity.restore(profileKey: profileKey) } }
             } else {
-                ProgressView("Ouverture de la messagerie…")
+                ProgressView("Connexion en arrière-plan…").font(.footnote)
             }
         }
         .frame(maxWidth: .infinity)
@@ -113,9 +118,8 @@ struct KutanaDirectChatScreen: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(spacing: 9) {
-                    if session == nil {
-                        activation.padding(.top, 44)
-                    } else if messages.isEmpty {
+                    if messages.isEmpty {
+                        if session == nil { activation.padding(.top, 9) }
                         Text("Commence la conversation")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -176,7 +180,7 @@ struct KutanaDirectChatScreen: View {
                     .padding(.vertical, 9)
                     .padding(.leading, 14)
                     .focused($composing)
-                    .disabled(!isReady || pending != nil)
+                    .disabled(pending != nil)
                     .accessibilityIdentifier("kutana-chat-compose")
                 if busy {
                     ProgressView().frame(width: 44, height: 44)

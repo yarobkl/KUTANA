@@ -50,11 +50,12 @@ struct KutanaSupabaseChatTransport: Sendable {
         let config: Configuration = try await request(["action": "configuration"])
         guard !config.appleApiToken.isEmpty else { throw Failure.configuration }
         let container = CKContainer(identifier: "iCloud.fr.yaroconsulting.kutana")
-        guard try await container.accountStatus() == .available else { throw Failure.identity }
         let appleToken: String = try await withCheckedThrowingContinuation { continuation in
             let operation = CKFetchWebAuthTokenOperation(apiToken: config.appleApiToken)
             operation.fetchWebAuthTokenResultBlock = { continuation.resume(with: $0) }
             operation.qualityOfService = .userInitiated
+            operation.configuration.timeoutIntervalForRequest = 5
+            operation.configuration.timeoutIntervalForResource = 8
             container.privateCloudDatabase.add(operation)
         }
         try Task.checkCancellation()
@@ -86,7 +87,7 @@ struct KutanaSupabaseChatTransport: Sendable {
     }
 
     private func request<T: Decodable>(_ body: [String: String], session: Session? = nil) async throws -> T {
-        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 16)
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] == "configuration" ? 5 : 10)
         request.httpMethod = "POST"
         request.setValue(publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -29,6 +29,21 @@ struct KutanaCloudPreview: View {
     @StateObject private var threads = KutanaNativeThreadStore()
     @ObservedObject private var shareInbox = KutanaNativeShareInbox.shared
     @State private var privateSheet: NativePrivateSheet?
+    @State private var chatDestination: ChatDestination?
+    private struct ChatDestination: Identifiable {
+        let id = UUID()
+        let listing: ListingRecord?
+        let profile: String
+        let session: KutanaDirectChatSession
+    }
+    private var chatLatencyFixture: Bool {
+        #if targetEnvironment(simulator)
+        return catalogue == nil && publishingTest &&
+               ProcessInfo.processInfo.arguments.contains("-kutanaChatLatencyFixture")
+        #else
+        return false
+        #endif
+    }
     @State private var directChat: KutanaDirectChatSession?
     @State private var jobPublisher: JobPublisher?
     private struct JobPublisher: Identifiable { let id: String }
@@ -47,7 +62,6 @@ struct KutanaCloudPreview: View {
             case application(JobRecord, String)
             case chat(UUID, CKRecord.ID)
             case receivedCV(KutanaNativeShareInbox.Invitation, String)
-            case directChat(ListingRecord?, String)
         }
         let id = UUID()
         let content: Content
@@ -241,6 +255,17 @@ struct KutanaCloudPreview: View {
         .task { if identity != nil { await appleSession.restore() } }
         #if KUTANA_NATIVE_CANDIDATE
         .sheet(item: $privateSheet) { privateSheetView($0) }
+        .fullScreenCover(item: $chatDestination) { destination in
+            KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title) },
+                profileKey: destination.profile,
+                isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
+                identity: destination.session, offlineFixture: chatLatencyFixture)
+        }
+        .task(id: appleSession.profileKey) {
+            guard let profile = appleSession.profileKey, signedIn(as: profile),
+                  let session = prepareDirectChat() else { return }
+            await session.restore(profileKey: profile)
+        }
         .task(id: appleSession.state) {
             if let key = appleSession.profileKey,
                let account = try? await KutanaPrivateConversationRoute().currentAccount(), signedIn(as: key) {
@@ -249,12 +274,12 @@ struct KutanaCloudPreview: View {
         }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
-                directChat?.clear(profileKey: nil); directChat = nil
+                directChat?.clear(profileKey: nil); directChat = nil; chatDestination = nil
                 shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
-            directChat?.clear(profileKey: appleSession.profileKey); directChat = nil
+            directChat?.clear(profileKey: appleSession.profileKey); directChat = nil; chatDestination = nil
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
@@ -419,6 +444,7 @@ struct KutanaCloudPreview: View {
                                 NavigationLink(value: item.id) {
                                     listingCard(item)
                                 }
+                                .accessibilityIdentifier("kutana-market-listing-\(item.id.uuidString)")
                                 bookmarkControl(id: item.id, bookmarks: $savedListings, title: item.title)
                             }
                         }
@@ -895,7 +921,9 @@ struct KutanaCloudPreview: View {
 
     @ViewBuilder private func listingSellerContact(_ listing: ListingRecord) -> some View {
         let action = NativeDetailAction.listing(listing)
-        if directChatEnabled, let key = sellerKey(for: action) {
+        if chatLatencyFixture {
+            listingContactButton(action)
+        } else if directChatEnabled, let key = sellerKey(for: action) {
             if case .some(.ownListing) = sellerChecks[key] {
                 ownListingNotice
             } else {
@@ -937,10 +965,23 @@ struct KutanaCloudPreview: View {
 
     private func listingContactButton(_ action: NativeDetailAction) -> some View {
         Button {
+            if (directChatEnabled || chatLatencyFixture), case .listing(let listing) = action {
+                if let profile = appleSession.profileKey, signedIn(as: profile) {
+                    if case .some(.ownListing) = sellerChecks[.init(listing: listing.id, profile: profile)] { return }
+                    showDirectChat(listing: listing, profileKey: profile)
+                    return
+                } else if chatLatencyFixture {
+                    showDirectChat(listing: listing, profileKey: "fixture")
+                    return
+                }
+            }
             Task { await openPrivateContact(action) }
         } label: {
-            Label(directChatEnabled ? "Discuter" : "Contacter le vendeur", systemImage: "bubble.left")
+            Label("Discuter avec le vendeur", systemImage: "bubble.left.and.bubble.right.fill")
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
+        .buttonStyle(.borderedProminent)
         .accessibilityIdentifier("kutana-contact-listing-seller")
     }
 
@@ -1027,15 +1068,20 @@ struct KutanaCloudPreview: View {
         return key
     }
 
-    @MainActor private func showDirectChat(listing: ListingRecord?, profileKey: String) {
-        guard directChatEnabled, signedIn(as: profileKey), let key = directChatKey else { return }
-        if directChat == nil, let transport = try? KutanaSupabaseChatTransport(publishableKey: key) {
-            directChat = KutanaDirectChatSession(transport: transport)
-        }
-        guard directChat != nil else { return }
-        privateSheet = .init(content: .directChat(listing, profileKey))
+    @MainActor private func prepareDirectChat() -> KutanaDirectChatSession? {
+        guard directChatEnabled || chatLatencyFixture else { return nil }
+        if let directChat { return directChat }
+        guard let key = directChatKey ?? (chatLatencyFixture ? "sb_publishable_simulator_only" : nil),
+              let transport = try? KutanaSupabaseChatTransport(publishableKey: key) else { return nil }
+        let session = KutanaDirectChatSession(transport: transport)
+        directChat = session
+        return session
     }
 
+    @MainActor private func showDirectChat(listing: ListingRecord?, profileKey: String) {
+        guard chatLatencyFixture || signedIn(as: profileKey), let session = prepareDirectChat() else { return }
+        chatDestination = .init(listing: listing, profile: profileKey, session: session)
+    }
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
         case .application(let job, let key):
@@ -1055,11 +1101,6 @@ struct KutanaCloudPreview: View {
                 } else {
                     Text("Conversation privée indisponible.")
                 }
-            }
-        case .directChat(let listing, let key):
-            if let directChat {
-                KutanaDirectChatScreen(listing: listing.map { .init(id: $0.id, title: $0.title) },
-                    profileKey: key, isCurrentProfile: { signedIn(as: key) }, identity: directChat)
             }
         case .receivedCV(let invite, let key):
             NavigationStack {

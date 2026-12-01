@@ -25,7 +25,7 @@ jobs:
       - run: node --test staging/kutana_chat_auto/gateway.test.mjs
   ios:
     runs-on: macos-26
-    timeout-minutes: 18
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,3 +33,24 @@ jobs:
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Verify the button and take actual iPhone simulator screenshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -only-testing:KUTANANativeProfileUITests/KutanaNativeConversationOpeningUITests \
+            -resultBundlePath "$RUNNER_TEMP/kutana-conversation.xcresult" CODE_SIGNING_ALLOWED=NO test
+      - name: Export evidence and screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/kutana-chat-captures"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/kutana-conversation.xcresult" --output-path "$RUNNER_TEMP/kutana-chat-captures" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kutana-chat-captures
+          path: ${{ runner.temp }}/kutana-chat-captures
+          if-no-files-found: ignore
