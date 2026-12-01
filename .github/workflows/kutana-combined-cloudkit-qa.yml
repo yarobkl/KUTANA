@@ -2,7 +2,6 @@ name: KUTANA combined publication QA (no upload)
 on:
   push:
     branches: [fix/kutana-combined-cloudkit-qa-20261201]
-    paths: ['.github/workflows/kutana-combined-cloudkit-qa.yml']
 permissions:
   contents: read
   actions: read

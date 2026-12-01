@@ -22,6 +22,8 @@ struct KutanaCloudPreview: View {
     @State private var fixtureSignedIn = false
     @State private var fixtureListingPendingID: UUID?
     @State private var fixtureJobPendingID: UUID?
+    // Marketplace fixture timing is unchanged by the job receipt test gate.
+    private static let publicationFixtureDelay: Duration = .seconds(10)
     private enum NativeDetailAction { case job(JobRecord), listing(ListingRecord) }
     #if KUTANA_NATIVE_CANDIDATE
     @StateObject private var threads = KutanaNativeThreadStore()
