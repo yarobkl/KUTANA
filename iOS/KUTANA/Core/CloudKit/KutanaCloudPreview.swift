@@ -31,6 +31,7 @@ struct KutanaCloudPreview: View {
     @State private var privateSheet: NativePrivateSheet?
     @State private var chatDestination: ChatDestination?
     @ObservedObject private var alertActions = KutanaNativeAlertActions.shared
+    @ObservedObject private var remotePush = KutanaRemotePush.shared
     @State private var alertFeed: KutanaAlertFeed?
     @State private var alertFeedLoading = false
     @State private var alertFeedFailed = false
@@ -384,9 +385,11 @@ struct KutanaCloudPreview: View {
             while !Task.isCancelled, signedIn(as: profile), chatScenePhase == .active {
                 await session.acknowledgeDelivery(profileKey: profile)
                 await refreshNativeAlerts()
+                await syncRemotePush()
                 do { try await Task.sleep(for: .seconds(25)) } catch { return }
             }
         }
+        .onChange(of: remotePush.deviceToken) { _, _ in Task { await syncRemotePush() } }
         .task(id: appleSession.state) {
             if let key = appleSession.profileKey,
                let account = try? await KutanaPrivateConversationRoute().currentAccount(), signedIn(as: key) {
@@ -410,6 +413,7 @@ struct KutanaCloudPreview: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+            if nativeAlertsEnabled, let transport = directChat?.transport { Task { await remotePush.detach(using: transport) } }
             directChat?.clear(profileKey: appleSession.profileKey); directChat = nil; chatDestination = nil
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
             alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertActions.clear(); alertInboxVisible = false
@@ -667,7 +671,15 @@ struct KutanaCloudPreview: View {
                         }
                         #endif
                         Label("Connecté avec Apple", systemImage: "checkmark.circle")
-                        Button("Déconnecter le compte Apple", action: appleSession.signOut)
+                        Button("Déconnecter le compte Apple") {
+                            #if KUTANA_NATIVE_CANDIDATE
+                            if nativeAlertsEnabled, let transport = directChat?.transport {
+                                Task { await remotePush.detach(using: transport); appleSession.signOut() }
+                            } else { appleSession.signOut() }
+                            #else
+                            appleSession.signOut()
+                            #endif
+                        }
                     case .signedOut, .temporarilyUnavailable:
                         SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
                             .frame(height: 44)
@@ -1266,6 +1278,12 @@ struct KutanaCloudPreview: View {
 
     private var nativeAlertsEnabled: Bool {
         directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaNativeAlertsEnabled") as? Bool == true
+    }
+
+    @MainActor private func syncRemotePush() async {
+        guard nativeAlertsEnabled, let key = appleSession.profileKey, signedIn(as: key),
+              let identity = prepareDirectChat() else { return }
+        await remotePush.sync(identity: identity, profile: key, stillCurrent: { signedIn(as: key) })
     }
 
     @MainActor private func refreshNativeAlerts() async {
