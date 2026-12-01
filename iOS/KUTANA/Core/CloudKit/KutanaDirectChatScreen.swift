@@ -16,9 +16,13 @@ struct KutanaDirectChatScreen: View {
     @ObservedObject var identity: KutanaDirectChatSession
     var offlineFixture = false
     var showChatProfiles = false
+    var notificationThread: UUID? = nil
+    var notificationTitle: String? = nil
+    var notificationDraft = ""
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var didApplyAlertRoute = false
     @State private var activeThread: UUID?
     @State private var selectedThreadTitle: String?
     @State private var participantProfile: Transport.ChatProfile?
@@ -84,6 +88,14 @@ struct KutanaDirectChatScreen: View {
                         }
                     }
                 }
+            }
+            .onAppear {
+                guard !didApplyAlertRoute, let notificationThread, isCurrentProfile() else { return }
+                didApplyAlertRoute = true
+                activeThread = notificationThread
+                selectedThreadTitle = notificationTitle
+                draft = notificationDraft
+                composing = !draft.isEmpty
             }
             .task(id: lifecycle == .active ? profileKey : nil) {
                 guard active, !offlineFixture else { return }
