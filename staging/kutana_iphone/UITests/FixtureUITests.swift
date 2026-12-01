@@ -2,6 +2,7 @@ import XCTest
 
 final class FixtureUITests: XCTestCase {
     @MainActor func testPrivateSaleRoundTripOptInAndReopen() async throws {
+        continueAfterFailure = false
         let app = XCUIApplication()
         let client = FixtureClient(port: FixtureConfiguration.port)
         app.launch()
@@ -10,14 +11,15 @@ final class FixtureUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Rechercher une notification fictive"].exists)
         tap("Activer les notifications fictives", in: app)
         tap("Rechercher une notification fictive", in: app)
-        waitText("Aucune notification fictive.", in: app)
+        XCTAssertTrue(app.staticTexts["fixture.note"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["fixture.note"].label, "Aucune notification fictive.")
 
         // Second authenticated synthetic client, using the same real loopback transport.
         let buyer = try await client.login("buyer")
         let sale = try await client.open(kind: "sale", context: FixtureConfiguration.sale, session: buyer)
         let first = try await client.send(sale.id, operation: UUID(), choice: .availability, session: buyer)
         tap("Rechercher une notification fictive", in: app)
-        tap("Nouvelle activité privée", in: app)
+        tap("fixture.alert", in: app)
         waitText("Annonce disponible", in: app)
         waitText(FixtureClient.Choice.availability.text, in: app)
         tap("Confirmer la disponibilité", in: app)
@@ -28,7 +30,8 @@ final class FixtureUITests: XCTestCase {
         XCTAssertEqual(cancelled.timeline.map(\.id), [first.id])
         tap("Envoyer", in: app)
         tap("Confirmer l’envoi fictif", in: app)
-        waitText("Message enregistré par le courtier de recette.", in: app)
+        XCTAssertTrue(app.staticTexts["fixture.note"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["fixture.note"].label, "Message enregistré par le courtier de recette.")
         let answered = try await client.thread(sale.id, session: buyer)
         XCTAssertEqual(answered.timeline.map(\.opaque_packet), [FixtureClient.Choice.availability.wire, FixtureClient.Choice.available.wire])
         tap("Boîte de réception", in: app)
@@ -37,7 +40,8 @@ final class FixtureUITests: XCTestCase {
         _ = try await client.send(sale.id, operation: UUID(), choice: .availability, session: buyer)
         tap("Activer les notifications fictives", in: app)
         tap("Rechercher une notification fictive", in: app)
-        waitText("Aucune notification fictive.", in: app)
+        XCTAssertTrue(app.staticTexts["fixture.note"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["fixture.note"].label, "Aucune notification fictive.")
         app.terminate()
         app.launch()
         tap("Tiers fictif", in: app)

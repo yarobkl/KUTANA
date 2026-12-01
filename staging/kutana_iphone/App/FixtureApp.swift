@@ -43,9 +43,20 @@ struct DirectChatFixtureView: View {
                 } else if let session {
                     inboxView(session)
                 }
-                if let note {
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let note, alert == nil {
                     Text(note).foregroundStyle(failed ? Color.red : Color.primary)
                         .accessibilityIdentifier("fixture.note")
+                        .padding(10).frame(maxWidth: .infinity)
+                        .background(.regularMaterial)
+                }
+                if let alert, let session, thread == nil {
+                    Button("Nouvelle activité privée") { resume(alert, session: session) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("fixture.alert")
+                        .padding(10).frame(maxWidth: .infinity)
+                        .background(.regularMaterial)
                 }
             }
             .navigationTitle("Messagerie · Recette")
@@ -102,9 +113,6 @@ struct DirectChatFixtureView: View {
                         note = alert == nil ? "Aucune notification fictive." : nil
                     }
                 }
-            }
-            if let alert {
-                Button("Nouvelle activité privée") { resume(alert, session: session) }
             }
         }
         Section("Boîte de réception") {
@@ -191,6 +199,7 @@ struct DirectChatFixtureView: View {
     private func resume(_ id: String, session: FixtureClient.Session) {
         run {
             thread = try await client.thread(id, session: session)
+            if alert == id { alert = nil }
             note = nil
         }
     }
