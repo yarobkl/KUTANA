@@ -33,8 +33,7 @@ struct KutanaCatalogueActionRail<Filter: View, Bell: View, Publish: View>: View 
             marked = slots[min(slots.count - 1, max(0, index + (x > 0 ? 1 : -1)))]
         })
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78), value: current)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("kutana-catalogue-action-rail")
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func item<V: View>(_ slot: Slot, @ViewBuilder content: () -> V) -> some View {

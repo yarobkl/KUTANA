@@ -21,6 +21,7 @@ final class KutanaNativeOwnedPublicationsUITests: XCTestCase {
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest", "-kutanaAccount"] + mode
         app.launch()
         let menu = element("kutana-my-publications", in: app)
+        for _ in 0..<4 where !menu.isHittable { app.swipeUp() }
         waitForHittable(menu)
         menu.tap()
         XCTAssertTrue(app.navigationBars["Mes publications"].waitForExistence(timeout: 8))

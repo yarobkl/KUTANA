@@ -20,9 +20,13 @@ final class KutanaNativeNavigationVideoUITests: XCTestCase {
 
         let bell = app.buttons["kutana-alert-inbox"]
         let plus = app.buttons["kutana-create-listing"]
+        let filter = app.buttons["Catégorie"].firstMatch
         XCTAssertTrue(bell.waitForExistence(timeout: 10))
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        XCTAssertTrue(filter.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertLessThan(filter.frame.midX, bell.frame.midX)
         XCTAssertLessThan(bell.frame.midX, plus.frame.midX)
+        XCTAssertTrue(bell.isHittable && plus.isHittable)
         sleep(2)
         bell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.06, thenDragTo: plus.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
@@ -52,7 +56,9 @@ final class KutanaNativeNavigationVideoUITests: XCTestCase {
         tap(bar.buttons["Compte"])
         XCTAssertFalse(app.staticTexts["Connecté avec Apple"].exists)
         sleep(2)
-        tap(app.descendants(matching: .any)["kutana-my-publications"].firstMatch)
+        let publications = app.descendants(matching: .any)["kutana-my-publications"].firstMatch
+        for _ in 0..<4 where !publications.isHittable { app.swipeUp() }
+        tap(publications)
         XCTAssertTrue(app.navigationBars["Mes publications"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["kutana-my-listing-00000000-0000-4000-8000-00000000000B"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["kutana-my-job-00000000-0000-4000-8000-000000000001"].firstMatch.exists)

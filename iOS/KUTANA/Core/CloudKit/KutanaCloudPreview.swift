@@ -658,9 +658,8 @@ struct KutanaCloudPreview: View {
             }
             .navigationTitle("Emploi")
             .searchable(text: $jobSearch, prompt: "Métier, entreprise ou ville")
-            .toolbar {
-                #if KUTANA_NATIVE_CANDIDATE
-                ToolbarItem(placement: .topBarTrailing) {
+            #if KUTANA_NATIVE_CANDIDATE
+            .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
                     KutanaCatalogueActionRail(showsBell: showCatalogueAlertBell) {
                         jobContractFilter
                     } bell: {
@@ -671,10 +670,9 @@ struct KutanaCloudPreview: View {
                         } label: { Label("Publier une offre", systemImage: "plus") }
                             .accessibilityIdentifier("kutana-open-job-publisher")
                     }
-                }
-                #endif
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 3)
             }
-            #if KUTANA_NATIVE_CANDIDATE
             .sheet(item: $jobPublisher) { _ in
                 jobPublicationSheet
                 #if targetEnvironment(simulator)
@@ -755,9 +753,8 @@ struct KutanaCloudPreview: View {
             }
             .navigationTitle("Annonces")
             .searchable(text: $marketSearch, prompt: "Objet, catégorie ou ville")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    #if KUTANA_NATIVE_CANDIDATE
+            #if KUTANA_NATIVE_CANDIDATE
+            .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
                     KutanaCatalogueActionRail(showsBell: showCatalogueAlertBell) {
                         filterMenu("Catégorie", selection: $category, values: ListingCategories.all + listings.map(\.category))
                     } bell: {
@@ -766,12 +763,17 @@ struct KutanaCloudPreview: View {
                         Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
                             .accessibilityIdentifier("kutana-create-listing")
                     }
-                    #else
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 3)
+            }
+            #else
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
                         .accessibilityIdentifier("kutana-create-listing")
-                    #endif
                 }
             }
+            #endif
             .sheet(isPresented: $showListingComposer) {
                 #if KUTANA_NATIVE_CANDIDATE
                 KutanaListingComposer(submission: listingPublication, auth: publicationAuth)

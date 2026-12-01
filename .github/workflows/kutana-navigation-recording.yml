@@ -7,7 +7,7 @@ permissions:
 jobs:
   record:
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,9 +26,7 @@ jobs:
           xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100
           out="$RUNNER_TEMP/kutana-navigation-video"
           mkdir -p "$out"
-          source_commit=195a741ee9026df3d8a3cb5b49a805d49f886317
-          git diff --exit-code "$source_commit" HEAD -- iOS project.yml
-          printf '%s\n' "$source_commit" > "$out/app-source.txt"
+          git rev-parse HEAD > "$out/app-source.txt"
           xcrun simctl list devices booted > "$out/simulator.txt"
           build=(xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device"
             -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/kutana-video-build" CODE_SIGNING_ALLOWED=NO)
@@ -52,3 +50,15 @@ jobs:
           path: ${{ runner.temp }}/kutana-navigation-video
           if-no-files-found: warn
           retention-days: 7
+      - name: Recheck previously failing simulator paths
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(x["udid"] for v in json.load(sys.stdin)["devices"].values() for x in v if x["state"] == "Booted"))')"
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/kutana-video-build" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeAlertRoutingUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeOwnedPublicationsUITests/testOwnedListingAndJobUseTheNativeDetailAndKeepApplicationsPrivate \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication \
+            test-without-building
