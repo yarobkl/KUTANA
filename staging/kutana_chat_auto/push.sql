@@ -66,7 +66,7 @@ returns jsonb language sql security definer set search_path = '' as $$
  with available as (
    select o.id from kutana_alerts.outbox o join kutana_alerts.events e on e.id=o.event
     join kutana_alerts.devices d on d.token=o.token and d.owner_hash=e.owner_hash
-    where o.state='pending' and o.attempts<5 and o.next_at<=statement_timestamp()
+    where o.state='pending' and o.attempts<5 and o.next_at<=clock_timestamp()
       and e.read_at is null and e.created_at>=statement_timestamp()-interval '1 hour'
       and d.renewed_at > statement_timestamp()-interval '14 days'
       and ((e.kind='message' and d.messages) or (e.kind='quick_application' and d.applications))
