@@ -1,3 +1,5 @@
+import {moderationReport} from "./moderation.mjs";
+
 const utf8=new TextEncoder();
 const uuid=(v)=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const token=(v)=>typeof v==="string"&&v.length>=8&&v.length<=4096&&/^[!-~]+$/.test(v);
@@ -144,6 +146,8 @@ export function gateway({apple,apiToken,fingerprint,rpc,wakePush=()=>{}}) {
       }
       if(!secret)return response(401,{error:"bad_session"});
       const opts={p_digest:await digest(secret),p_action:input.action};
+      if(input.action==="moderation_report")
+        return await moderationReport(input,opts.p_digest,{apple,fingerprint,rpc,response});
       if(input.action==="alerts"){
         const op=input.operation;
         if(!["list","open"].includes(op) || (op==="open"?!uuid(input.reference):input.reference!==undefined) ||

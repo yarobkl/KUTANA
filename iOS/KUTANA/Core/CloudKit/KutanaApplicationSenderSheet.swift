@@ -23,10 +23,10 @@ struct KutanaApplicationSenderSheet: View {
         self.expectedProfileKey = expectedProfileKey
         #if targetEnvironment(simulator)
         self.useSyntheticPDF = useSyntheticPDF
-        self.transfer = useSyntheticPDF ? nil : KutanaPrivateApplicationTransfer()
+        self.transfer = useSyntheticPDF ? nil : .sender
         #else
         self.useSyntheticPDF = false
-        self.transfer = KutanaPrivateApplicationTransfer()
+        self.transfer = .sender
         #endif
         self.isCurrentAppleSession = isCurrentAppleSession
     }
@@ -86,9 +86,11 @@ struct KutanaApplicationSenderSheet: View {
 
                     if !closedForAccount && invitation == nil {
                         if !confirmationUnavailable {
-                            Button(localPDF == nil ? "Choisir un CV" : "Remplacer le CV", action: selectFile)
-                            .disabled(busy)
-                            .accessibilityIdentifier("kutana-application-import-cv")
+                            if localPDF != nil {
+                                Button("Remplacer le CV", action: selectFile)
+                                    .disabled(busy)
+                                    .accessibilityIdentifier("kutana-application-import-cv")
+                            }
 
                             if localPDF != nil && canRetryRecruiter {
                                 Button("Revérifier le recruteur", action: retryRecruiter)
@@ -101,12 +103,9 @@ struct KutanaApplicationSenderSheet: View {
                     }
                 }
 
-                if let invitation, !closedForAccount {
+                if invitation != nil, !closedForAccount {
                     Section("Invitation privée") {
                         Text("Le CV a été enregistré dans un partage privé. KUTANA ne confirme ni l’envoi de l’invitation ni sa réception.")
-                        Button("Partager l’invitation privée") { beginSharing(invitation) }
-                            .disabled(busy)
-                            .accessibilityIdentifier("kutana-application-share")
                         Text("Choisis le canal du recruteur indiqué. Seul son compte iCloud autorisé peut ouvrir l’invitation.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -122,16 +121,29 @@ struct KutanaApplicationSenderSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !closedForAccount, localPDF != nil, invitation == nil, !confirmationUnavailable,
-                   review != nil || syntheticReady || busy {
-                    KutanaPrimaryActionButton("Envoyer ma candidature", symbol: "paperplane.fill") {
-                        confirmation = true
+                if let invitation, !closedForAccount {
+                    applicationFooter {
+                        KutanaPrimaryActionButton("Partager l’invitation privée", symbol: "square.and.arrow.up") {
+                            beginSharing(invitation)
+                        }
+                        .disabled(busy)
+                        .accessibilityIdentifier("kutana-application-share")
                     }
-                    .disabled(busy || (review == nil && !syntheticReady))
-                    .accessibilityIdentifier("kutana-application-confirm")
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(.bar)
+                } else if !closedForAccount, localPDF == nil, invitation == nil, !confirmationUnavailable {
+                    applicationFooter {
+                        KutanaPrimaryActionButton("Choisir un CV", symbol: "doc.badge.plus", action: selectFile)
+                            .disabled(busy)
+                            .accessibilityIdentifier("kutana-application-import-cv")
+                    }
+                } else if !closedForAccount, localPDF != nil, invitation == nil, !confirmationUnavailable,
+                   review != nil || syntheticReady || busy {
+                    applicationFooter {
+                        KutanaPrimaryActionButton("Envoyer ma candidature", symbol: "paperplane.fill") {
+                            confirmation = true
+                        }
+                        .disabled(busy || (review == nil && !syntheticReady))
+                        .accessibilityIdentifier("kutana-application-confirm")
+                    }
                 } else if pendingCheck != nil && !closedForAccount {
                     Button("Vérifier l’enregistrement", action: checkSavedCV)
                         .disabled(busy)
@@ -161,6 +173,8 @@ struct KutanaApplicationSenderSheet: View {
         .onChange(of: scenePhase) { _, phase in
             if !hasCurrentAppleSession {
                 invalidateAccount()
+            } else if phase == .active {
+                restorePendingVerification()
             } else if phase == .background {
                 // Avoid leaving draft/review bytes in a backgrounded view.
                 // If a save was in flight its outcome must not be guessed.
@@ -172,13 +186,20 @@ struct KutanaApplicationSenderSheet: View {
             }
         }
         .onAppear {
-            if !hasCurrentAppleSession { invalidateAccount() }
+            if !hasCurrentAppleSession { invalidateAccount() } else { restorePendingVerification() }
         }
         .onDisappear { clearAll() }
     }
 
     @MainActor private var hasCurrentAppleSession: Bool {
         !expectedProfileKey.isEmpty && !closedForAccount && isCurrentAppleSession(expectedProfileKey)
+    }
+
+    private func applicationFooter<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(.bar)
     }
 
     @MainActor private func selectFile() {
@@ -350,6 +371,32 @@ struct KutanaApplicationSenderSheet: View {
         }
     }
 
+    @MainActor private func restorePendingVerification() {
+        guard hasCurrentAppleSession, !busy, localPDF == nil, review == nil, invitation == nil, let transfer else { return }
+        busy = true
+        let token = generation
+        task = Task { @MainActor in
+            defer { if generation == token { busy = false; task = nil } }
+            do {
+                let restored = try await transfer.pendingVerification(jobID: jobID)
+                guard !Task.isCancelled, generation == token, hasCurrentAppleSession else { return }
+                pendingCheck = restored
+                confirmationUnavailable = restored != nil
+                if restored != nil {
+                    message = "Un CV a déjà été préparé pour cette offre. Vérifie son enregistrement avant de continuer."
+                }
+            } catch {
+                guard !Task.isCancelled, generation == token, hasCurrentAppleSession else { return }
+                // Failed lookup never clears the on-disk marker or permits another identifier.
+                confirmationUnavailable = pendingCheck != nil
+                if (error as? KutanaPrivateApplicationTransfer.Rejection) == .recipientChanged {
+                    confirmationUnavailable = true
+                    message = "Le recruteur a changé. L’ancienne invitation ne sera pas partagée."
+                }
+            }
+        }
+    }
+
     @MainActor private func checkSavedCV() {
         guard hasCurrentAppleSession, !busy, let transfer, let pendingCheck else { return }
         busy = true
@@ -363,6 +410,11 @@ struct KutanaApplicationSenderSheet: View {
                 confirmationUnavailable = false
                 invitation = receipt
                 message = nil
+            } catch KutanaPrivateApplicationTransfer.Rejection.attemptNotFound {
+                guard generation == token, hasCurrentAppleSession else { return }
+                self.pendingCheck = nil
+                confirmationUnavailable = false
+                message = "Le CV n’est pas encore enregistré. Resélectionne le même PDF pour reprendre cette tentative."
             } catch {
                 guard generation == token, hasCurrentAppleSession else { return }
                 message = "L’enregistrement reste non confirmé. Aucun envoi n’a eu lieu."
@@ -431,6 +483,10 @@ struct KutanaApplicationSenderSheet: View {
 
     nonisolated private static func recruiterMessage(_ error: any Error) -> (text: String, canRetry: Bool) {
         switch error {
+        case KutanaPrivateApplicationTransfer.Rejection.pendingDifferentPDF:
+            return ("Une tentative existe déjà pour cette offre. Resélectionne le même PDF ou rouvre la fiche pour la vérifier.", false)
+        case KutanaPrivateApplicationTransfer.Rejection.priorAttemptRequiresCheck:
+            return ("Une tentative existe déjà. Rouvre cette fiche pour vérifier son enregistrement.", false)
         case KutanaPrivateApplicationTransfer.Rejection.ownOffer:
             return ("C’est ton offre : tu ne peux pas y postuler. Aucun CV n’a été envoyé.", false)
         case KutanaPrivateApplicationTransfer.Rejection.accountUnavailable,

@@ -1,5 +1,7 @@
 #if DEBUG || KUTANA_NATIVE_CANDIDATE
+import CoreTransferable
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 import UIKit
 
@@ -23,6 +25,8 @@ struct KutanaListingComposer: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var photos: [KutanaListingPhotoDraft] = []
     @State private var processing = false
+    @State private var photoImport: Task<Void, Never>?
+    @State private var photoImportID = UUID()
     @State private var error: String?
     @State private var review: KutanaListingReviewSnapshot?
     let submission: KutanaListingSubmission?
@@ -146,8 +150,18 @@ struct KutanaListingComposer: View {
             }
             .onChange(of: picked) { _, selection in
                 guard !selection.isEmpty else { return }
+                photoImport?.cancel()
+                let id = UUID()
+                photoImportID = id
                 processing = true
-                Task { await importPhotos(selection) }
+                photoImport = Task { await importPhotos(selection, id: id) }
+            }
+            .onDisappear {
+                photoImportID = UUID()
+                photoImport?.cancel()
+                photoImport = nil
+                picked = []
+                processing = false
             }
         }
     }
@@ -280,18 +294,38 @@ struct KutanaListingComposer: View {
         }
     }
 
-    @MainActor private func importPhotos(_ selection: [PhotosPickerItem]) async {
-        defer { picked = []; processing = false }
+    @MainActor private func importPhotos(_ selection: [PhotosPickerItem], id: UUID) async {
+        defer {
+            if photoImportID == id { picked = []; processing = false; photoImport = nil }
+        }
         var failed = 0
-        let remaining = KutanaListingPhotoDraft.maximumCount - photos.count
+        var prepared: [KutanaListingPhotoDraft] = []
+        let remaining = max(0, KutanaListingPhotoDraft.maximumCount - photos.count)
         for item in selection.prefix(remaining) {
             do {
-                guard let data = try await item.loadTransferable(type: Data.self) else { failed += 1; continue }
-                let photo = try await Task.detached(priority: .userInitiated) { try KutanaListingPhotoDraft(data: data) }.value
-                photos.append(photo)
-            } catch { failed += 1 }
+                guard let image = try await item.loadTransferable(type: KutanaPickedListingImage.self) else {
+                    failed += 1
+                    continue
+                }
+                try Task.checkCancellation()
+                guard photoImportID == id else { return }
+                prepared.append(image.photo)
+            } catch is CancellationError { return }
+            catch { failed += 1 }
         }
+        guard !Task.isCancelled, photoImportID == id else { return }
+        photos.append(contentsOf: prepared.prefix(max(0, KutanaListingPhotoDraft.maximumCount - photos.count)))
         error = failed == 0 ? nil : "Certaines photos n’ont pas pu être ajoutées. Essaie une autre image."
+    }
+}
+
+private struct KutanaPickedListingImage: Transferable {
+    let photo: KutanaListingPhotoDraft
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            try Self(photo: KutanaListingPhotoDraft(file: received.file))
+        }
     }
 }
 

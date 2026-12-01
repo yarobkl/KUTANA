@@ -197,6 +197,16 @@ struct KutanaSupabaseChatTransport: Sendable {
         return try await request(payload, session: session)
     }
 
+    private struct ModerationReceipt: Decodable { let id: UUID }
+
+    func submitModerationReport(_ draft: KutanaModerationReport.Draft, session: Session) async throws {
+        var payload = ["action": "moderation_report", "id": draft.id.uuidString,
+                       "kind": draft.subject.kind, "reason": draft.reason.rawValue, "details": draft.details]
+        if let reference = draft.subject.recordReference { payload["reference"] = reference }
+        let receipt: ModerationReceipt = try await request(payload, session: session)
+        guard receipt.id == draft.id else { throw Failure.invalidResponse }
+    }
+
     private func request<T: Decodable>(_ body: [String: any Sendable], session: Session? = nil) async throws -> T {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] as? String == "configuration" ? 5 : 10)
         request.httpMethod = "POST"

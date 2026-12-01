@@ -38,6 +38,7 @@ struct KutanaDirectChatScreen: View {
     @State private var receiptsInFlight: Set<UUID> = []
     @State private var acknowledgedRead: Set<UUID> = []
     @State private var error: String?
+    @State private var loadError: String?
 
     private var active: Bool { lifecycle == .active && isCurrentProfile() }
     private var conversation: Bool { activeThread != nil || listing != nil }
@@ -58,9 +59,11 @@ struct KutanaDirectChatScreen: View {
                     List {
                         if active {
                             if identity.session != nil { inbox }
-                            if let message = error ?? identity.error {
+                            if let message = loadError ?? identity.error {
                                 Text(message).foregroundStyle(.secondary)
-                                Button("Réessayer") { Task { await identity.restore(profileKey: profileKey) } }
+                                Button("Réessayer") {
+                                    Task { await identity.restore(profileKey: profileKey); await load() }
+                                }
                             }
                         }
                     }
@@ -122,7 +125,10 @@ struct KutanaDirectChatScreen: View {
                 }
             }
             .onChange(of: lifecycle) { _, state in
-                if state != .active { messages = []; threads = []; participantProfile = nil; participantKey = nil }
+                if state != .active {
+                    messages = []; threads = []; participantProfile = nil; participantKey = nil
+                    loadError = nil
+                }
             }
         }
     }
@@ -358,7 +364,7 @@ struct KutanaDirectChatScreen: View {
 
     private func composer() -> some View {
         VStack(spacing: 8) {
-            if let error {
+            if let error = error ?? loadError {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -373,17 +379,20 @@ struct KutanaDirectChatScreen: View {
                     .disabled(pending != nil)
                     .accessibilityIdentifier("kutana-chat-compose")
                 Button {
-                        Task { await send() }
-                    } label: {
-                        Image(systemName: pending == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
-                            .font(.system(size: 30))
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                    .disabled(!canSend)
-                    .accessibilityLabel(pending == nil ? "Envoyer" : "Réessayer l’envoi")
-                    .accessibilityIdentifier("kutana-chat-send")
+                    Task { await send() }
+                } label: {
+                    Image(systemName: pending == nil ? "arrow.up" : "arrow.clockwise")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(canSend ? Color.white : Color.secondary)
+                        .frame(width: 38, height: 38)
+                        .background(canSend ? KutanaTheme.primaryActionTint : Color(uiColor: .tertiarySystemFill), in: Circle())
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel(pending == nil ? "Envoyer" : "Réessayer l’envoi")
+                .accessibilityIdentifier("kutana-chat-send")
             }
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
         }
@@ -405,6 +414,7 @@ struct KutanaDirectChatScreen: View {
                 guard !Task.isCancelled, active, requested == activeThread,
                       identity.session?.id == session.id else { return }
                 messages = Array(rows.reversed())
+                loadError = nil
                 if let pending, rows.contains(where: { $0.id == pending.id && $0.mine }) {
                     self.pending = nil
                     draft = ""
@@ -413,11 +423,15 @@ struct KutanaDirectChatScreen: View {
             } else if let listing {
                 let found = try await identity.transport.existingThread(listing: listing.id, session: session)
                 if !Task.isCancelled, active, activeThread == nil, identity.session?.id == session.id {
+                    loadError = nil
                     activeThread = found
                 }
             } else {
                 let rows = try await identity.transport.inbox(session: session)
-                if !Task.isCancelled, active, activeThread == nil { threads = rows }
+                if !Task.isCancelled, active, activeThread == nil, identity.session?.id == session.id {
+                    threads = rows
+                    loadError = nil
+                }
             }
         } catch Transport.Failure.requestRejected(401) {
             identity.invalidate(session.id)
@@ -425,7 +439,9 @@ struct KutanaDirectChatScreen: View {
         } catch Transport.Failure.requestRejected(404) {
             // The local composer remains visible. An explicit send reports an unavailable contact.
         } catch {
-            if !Task.isCancelled, active, self.error == nil { self.error = "Les messages ne sont pas disponibles pour le moment." }
+            if !Task.isCancelled, active, requested == activeThread, identity.session?.id == session.id {
+                loadError = "Les messages ne sont pas disponibles pour le moment."
+            }
         }
     }
 

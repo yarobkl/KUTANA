@@ -54,6 +54,27 @@ import UniformTypeIdentifiers
         context.closePDF()
         let pdf = try KutanaApplicationPDF(bytes: cvBytes as Data)
         precondition(pdf.pageCount == 1 && !pdf.bytes.isEmpty)
+        let applicant = CKRecord.ID(recordName: "synthetic-attempt-applicant")
+        let recruiter = CKRecord.ID(recordName: "synthetic-attempt-recruiter")
+        let auditJobID = UUID(), attemptID = UUID()
+        let attempt = KutanaPrivateApplicationTransfer.Attempt(id: attemptID, recruiter: recruiter, document: pdf)
+        let encodedAttempt = try JSONEncoder().encode(attempt)
+        let restoredAttempt = try JSONDecoder().decode(KutanaPrivateApplicationTransfer.Attempt.self, from: encodedAttempt)
+        let attemptJSON = try JSONSerialization.jsonObject(with: encodedAttempt) as? [String: Any]
+        precondition(restoredAttempt == attempt && restoredAttempt.id == attemptID)
+        precondition(restoredAttempt.canReuse(recruiter: recruiter, pdf: pdf))
+        precondition(!restoredAttempt.canReuse(recruiter: applicant, pdf: pdf))
+        let alternate = try KutanaApplicationPDF(bytes: pdf.bytes + Data("\n% distinct synthetic test file\n".utf8))
+        precondition(alternate.pageCount == pdf.pageCount && !restoredAttempt.canReuse(recruiter: recruiter, pdf: alternate))
+        precondition(Set(attemptJSON?.keys.map { $0 } ?? []) == ["id", "documentProof", "recruiterProof", "pageCount"])
+        precondition(!String(decoding: encodedAttempt, as: UTF8.self).contains(recruiter.recordName))
+        do {
+            _ = try restoredAttempt.verification(jobID: auditJobID, applicant: applicant, recruiter: applicant)
+            fatalError("Changed recruiter cannot recover a private invitation")
+        } catch KutanaPrivateApplicationTransfer.Rejection.recipientChanged {}
+        typealias CVAttempt = KutanaPrivateApplicationTransfer.Attempt
+        precondition(CVAttempt.key(jobID: auditJobID, applicant: applicant) != CVAttempt.key(jobID: auditJobID, applicant: recruiter))
+        precondition(CVAttempt.key(jobID: auditJobID, applicant: applicant) != CVAttempt.key(jobID: UUID(), applicant: applicant))
         do {
             _ = try KutanaApplicationPDF(bytes: Data("plain text.pdf".utf8))
             fatalError("Non-PDF accepted as a CV.")
@@ -365,6 +386,18 @@ import UniformTypeIdentifiers
         CGImageDestinationAddImage(secondWriter, secondImage, nil)
         precondition(CGImageDestinationFinalize(secondWriter))
         let secondPhoto = try KutanaListingPhotoDraft(data: secondFixture as Data)
+        let fileInput = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: fileInput) }
+        try (secondFixture as Data).write(to: fileInput)
+        let boundedImport = try KutanaListingPhotoDraft(file: fileInput)
+        precondition(boundedImport.jpeg == secondPhoto.jpeg && boundedImport.thumbnail == secondPhoto.thumbnail)
+        let file = try FileHandle(forWritingTo: fileInput)
+        try file.truncate(atOffset: UInt64(KutanaListingPhotoDraft.maximumSourceBytes + 1))
+        try file.close()
+        do {
+            _ = try KutanaListingPhotoDraft(file: fileInput)
+            fatalError("Oversized photo accepted from Photos transfer file")
+        } catch KutanaListingPhotoDraft.PhotoError.oversized {}
         let incidentListing = try ListingDraftInput(category: "Électroménager", title: "TEST",
             description: "Ceci est un tst", city: "Brazzaville", price: "2500", publicLocation: place)
         let reviewedMedia = KutanaCloudPublication.Review(.listing(incidentListing, photos: [photo, secondPhoto]))
@@ -387,6 +420,28 @@ import UniformTypeIdentifiers
             }
         )
         _ = try await publishingMedia.publish(reviewedMedia, confirmed: true, now: now)
+        let photoScope = "synthetic-audit-" + UUID().uuidString
+        defer { KutanaCloudPublication.acknowledge(reviewedMedia.id, kind: .listing, scope: photoScope) }
+        _ = try await publishingMedia.publish(reviewedMedia, confirmed: true, scope: photoScope, now: now)
+        let reconciliationOnly = KutanaCloudPublication(
+            accountStatus: { .available },
+            creatorID: { appleOpaqueID },
+            createRecord: { _ in fatalError("No second CloudKit write after positive read-back") },
+            fetchRecord: { id in .init(id: id, creator: appleOpaqueID, kind: "PublicListing", state: "published") },
+            prepareMedia: { _, _ in fatalError("Never re-stage photos for an existing receipt") }
+        )
+        let resumedPhotoID = try await reconciliationOnly.publish(reviewedMedia, confirmed: true, scope: photoScope, now: now)
+        precondition(resumedPhotoID == reviewedMedia.id)
+        let changingAccount = PublicationAccountSwitch(first: appleOpaqueID, second: applicant)
+        let switchedPublisher = KutanaCloudPublication(
+            accountStatus: { .available },
+            creatorID: { await changingAccount.next() },
+            createRecord: { _ in fatalError("No write under another iCloud account") }
+        )
+        do {
+            _ = try await switchedPublisher.publish(reviewedMedia, confirmed: true, now: now)
+            fatalError("Account switch must stop publication before write")
+        } catch KutanaCloudPublication.Rejection.iCloudUnavailable {}
         do {
             let oversizedReview = KutanaCloudPublication.Review(.listing(sampleDraft, photos: Array(repeating: photo, count: 6)))
             _ = try await publishingMedia.publish(oversizedReview, confirmed: true, now: now)
@@ -719,6 +774,17 @@ import UniformTypeIdentifiers
         let reconciled = try await adapter().publish(review, confirmed: true, scope: partialScope)
         precondition(reconciled == review.id)
         KutanaCloudPublication.acknowledge(review.id, kind: .job, scope: partialScope)
+    }
+
+    private actor PublicationAccountSwitch {
+        var first: CKRecord.ID?
+        let second: CKRecord.ID
+        init(first: CKRecord.ID, second: CKRecord.ID) { self.first = first; self.second = second }
+        func next() -> CKRecord.ID {
+            let result = first ?? second
+            first = nil
+            return result
+        }
     }
 
     private actor PublicationTransportStub {

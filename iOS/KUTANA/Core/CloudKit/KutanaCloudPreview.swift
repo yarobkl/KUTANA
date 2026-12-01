@@ -162,6 +162,27 @@ struct KutanaCloudPreview: View {
         let id = UUID()
         let subject: KutanaModerationReport.Subject
     }
+    #if KUTANA_NATIVE_CANDIDATE
+    @MainActor private func submitModerationReport(_ draft: KutanaModerationReport.Draft, profile: String) async throws {
+        guard signedIn(as: profile), let key = directChatKey else {
+            throw KutanaSupabaseChatTransport.Failure.identity
+        }
+        let route = KutanaPrivateConversationRoute()
+        let cloudAccount = try await route.currentAccount()
+        let transport = try KutanaSupabaseChatTransport(publishableKey: key)
+        let grant = try await transport.signInSilently()
+        try Task.checkCancellation()
+        guard try await route.currentAccount() == cloudAccount, signedIn(as: profile) else {
+            throw KutanaSupabaseChatTransport.Failure.identity
+        }
+        try await transport.submitModerationReport(draft, session: grant)
+        try Task.checkCancellation()
+        guard try await route.currentAccount() == cloudAccount, signedIn(as: profile) else {
+            throw KutanaSupabaseChatTransport.Failure.identity
+        }
+    }
+    #endif
+
     @State private var contract: String?
     @State private var category: String?
     @State private var jobPath: [UUID] = []
@@ -334,7 +355,14 @@ struct KutanaCloudPreview: View {
             accountTab.tabItem { Label("Compte", systemImage: "person.crop.circle") }.tag(Tab.account)
         }
         .tint(KutanaTheme.accent)
-        .sheet(item: $reportSheet) { item in KutanaReportSheet(subject: item.subject) }
+        .sheet(item: $reportSheet) { item in
+            #if KUTANA_NATIVE_CANDIDATE
+            KutanaReportSheet(subject: item.subject, live: catalogue == nil ? nil :
+                .init(session: appleSession, submit: submitModerationReport))
+            #else
+            KutanaReportSheet(subject: item.subject)
+            #endif
+        }
         .sheet(item: $contactSheet) { item in KutanaContactSheet(target: item.target) }
         .task { await refreshIdentity() }
         .task { if identity != nil { await appleSession.restore() } }
@@ -357,7 +385,7 @@ struct KutanaCloudPreview: View {
         .sheet(item: $alertCandidate, onDismiss: presentNativeAlert) { entry in
             NavigationStack {
                 List {
-                    if nativeAlertsFixture || signedIn(as: entry.profile) {
+                    if nativeAlertsFixture || (chatScenePhase == .active && signedIn(as: entry.profile)) {
                         Section("Offre d’emploi") { Text(entry.title) }
                         Section("Candidature rapide") {
                             Text(entry.person.givenName + " " + entry.person.familyName).font(.headline)
@@ -376,8 +404,24 @@ struct KutanaCloudPreview: View {
                            active: chatScenePhase == .active)) {
             guard chatScenePhase == .active, let intent = alertActions.pending,
                   let profile = appleSession.profileKey, signedIn(as: profile) else { return }
-            await openNativeAlert(intent.event, draft: intent.draft)
-            if !Task.isCancelled { alertActions.clear(intent) }
+            for attempt in 0..<3 {
+                guard !Task.isCancelled, signedIn(as: profile), chatScenePhase == .active else { return }
+                if await openNativeAlert(intent.event, draft: intent.draft) {
+                    if !Task.isCancelled { alertActions.clear(intent) }
+                    return
+                }
+                if attempt < 2 {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                }
+            }
+            if !Task.isCancelled, signedIn(as: profile) {
+                privateError = "Ouverture non confirmée. Réessaie depuis les notifications."
+            }
+        }
+        .task(id: chatScenePhase) {
+            guard chatScenePhase == .active, nativeAlertsEnabled, let key = directChatKey,
+                  let transport = try? KutanaSupabaseChatTransport(publishableKey: key) else { return }
+            await remotePush.retryDetach(using: transport)
         }
         .task(id: chatScenePhase == .active ? appleSession.profileKey : nil) {
             guard chatScenePhase == .active, let profile = appleSession.profileKey,
@@ -399,7 +443,11 @@ struct KutanaCloudPreview: View {
         .alert("Favori non confirmé", isPresented: $engagementError) {
             Button("OK", role: .cancel) {}
         } message: { Text("Réessaie dans un instant.") }
-        .onChange(of: appleSession.profileKey) { old, _ in
+        .onChange(of: appleSession.profileKey) { old, next in
+            if old != nil && next != nil && old != next {
+                detachRemotePush()
+                directChat?.clear(profileKey: old); directChat = nil; chatDestination = nil
+            }
             alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertFeedFailed = false
             if old != nil { alertActions.clear(); alertInboxVisible = false }
             engagementRows.removeAll()
@@ -407,13 +455,14 @@ struct KutanaCloudPreview: View {
         }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
+                detachRemotePush()
                 directChat?.clear(profileKey: nil); directChat = nil; chatDestination = nil
                 shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
                 alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertActions.clear(); alertInboxVisible = false
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
-            if nativeAlertsEnabled, let transport = directChat?.transport { Task { await remotePush.detach(using: transport) } }
+            detachRemotePush()
             directChat?.clear(profileKey: appleSession.profileKey); directChat = nil; chatDestination = nil
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
             alertFeed = nil; alertCandidate = nil; pendingAlertPresentation = nil; alertActions.clear(); alertInboxVisible = false
@@ -671,15 +720,7 @@ struct KutanaCloudPreview: View {
                         }
                         #endif
                         Label("Connecté avec Apple", systemImage: "checkmark.circle")
-                        Button("Déconnecter le compte Apple") {
-                            #if KUTANA_NATIVE_CANDIDATE
-                            if nativeAlertsEnabled, let transport = directChat?.transport {
-                                Task { await remotePush.detach(using: transport); appleSession.signOut() }
-                            } else { appleSession.signOut() }
-                            #else
-                            appleSession.signOut()
-                            #endif
-                        }
+                        Button("Déconnecter le compte Apple") { appleSession.signOut() }
                     case .signedOut, .temporarilyUnavailable:
                         SignInWithAppleButton(.signIn, onRequest: { _ in }, onCompletion: appleSession.consume)
                             .frame(height: 44)
@@ -1284,10 +1325,21 @@ struct KutanaCloudPreview: View {
         directChatEnabled && Bundle.main.object(forInfoDictionaryKey: "KutanaNativeAlertsEnabled") as? Bool == true
     }
 
+    @MainActor private func detachRemotePush() {
+        guard nativeAlertsEnabled else { return }
+        remotePush.markForDetach()
+        let transport = directChat?.transport ?? directChatKey.flatMap {
+            try? KutanaSupabaseChatTransport(publishableKey: $0)
+        }
+        if let transport { Task { await remotePush.retryDetach(using: transport) } }
+    }
+
     @MainActor private func syncRemotePush() async {
         guard nativeAlertsEnabled, let key = appleSession.profileKey, signedIn(as: key),
               let identity = prepareDirectChat() else { return }
-        await remotePush.sync(identity: identity, profile: key, stillCurrent: { signedIn(as: key) })
+        await remotePush.sync(identity: identity, profile: key, stillCurrent: {
+            signedIn(as: key) && directChat === identity && chatScenePhase == .active
+        })
     }
 
     @MainActor private func refreshNativeAlerts() async {
@@ -1306,19 +1358,20 @@ struct KutanaCloudPreview: View {
         defer { alertFeedLoading = false }
         do {
             await identity.restore(profileKey: key)
-            guard !Task.isCancelled, signedIn(as: key), let session = identity.session else { return }
+            guard !Task.isCancelled, signedIn(as: key), directChat === identity, let session = identity.session else { return }
             let feed = try await identity.transport.alerts(session: session)
-            guard !Task.isCancelled, signedIn(as: key) else { return }
+            guard !Task.isCancelled, signedIn(as: key), directChat === identity,
+                  identity.session?.id == session.id else { return }
             alertFeed = feed
             alertFeedFailed = false
         } catch {
-            if signedIn(as: key) && !Task.isCancelled { alertFeedFailed = true }
+            if signedIn(as: key) && directChat === identity && !Task.isCancelled { alertFeedFailed = true }
         }
     }
 
-    @MainActor private func openNativeAlert(_ id: UUID, draft: String = "") async {
+    @discardableResult @MainActor private func openNativeAlert(_ id: UUID, draft: String = "") async -> Bool {
         if nativeAlertsFixture {
-            guard id == Self.alertMessageFixtureID || id == Self.alertApplicationFixtureID else { return }
+            guard id == Self.alertMessageFixtureID || id == Self.alertApplicationFixtureID else { return true }
             if id == Self.alertMessageFixtureID, let identity = prepareDirectChat() {
                 pendingAlertPresentation = .chat(.init(listing: nil, profile: "fixture", session: identity,
                     target: id, targetTitle: "Réfrigérateur · notification test", draft: draft))
@@ -1331,17 +1384,20 @@ struct KutanaCloudPreview: View {
             }
             alertFeed = .init(unreadCount: rows.filter { !$0.read }.count, events: rows)
             if alertInboxVisible { alertInboxVisible = false } else { presentNativeAlert() }
-            return
+            return true
         }
-        guard nativeAlertsEnabled, !notificationRouteInProgress, let key = appleSession.profileKey,
-              signedIn(as: key), let identity = prepareDirectChat() else { return }
+        guard nativeAlertsEnabled else { return true }
+        guard !notificationRouteInProgress, let key = appleSession.profileKey,
+              signedIn(as: key), let identity = prepareDirectChat() else { return false }
         notificationRouteInProgress = true
         defer { notificationRouteInProgress = false }
+        await identity.restore(profileKey: key)
+        guard !Task.isCancelled, signedIn(as: key), directChat === identity,
+              let session = identity.session else { return false }
         do {
-            await identity.restore(profileKey: key)
-            guard !Task.isCancelled, signedIn(as: key), let session = identity.session else { return }
             let event = try await identity.transport.openAlert(id, session: session)
-            guard !Task.isCancelled, signedIn(as: key), identity.session?.id == session.id else { return }
+            guard !Task.isCancelled, signedIn(as: key), directChat === identity,
+                  identity.session?.id == session.id, chatScenePhase == .active else { return false }
             if event.kind == "message" {
                 pendingAlertPresentation = .chat(.init(listing: nil, profile: key, session: identity,
                     target: event.destination, targetTitle: event.title, draft: draft))
@@ -1351,11 +1407,21 @@ struct KutanaCloudPreview: View {
             }
             if alertInboxVisible { alertInboxVisible = false } else { presentNativeAlert() }
             await refreshNativeAlerts()
-        } catch {
-            if !Task.isCancelled, signedIn(as: key) {
+            return true
+        } catch KutanaSupabaseChatTransport.Failure.requestRejected(401) {
+            identity.invalidate(session.id)
+            return false
+        } catch KutanaSupabaseChatTransport.Failure.requestRejected(404) {
+            if !Task.isCancelled, signedIn(as: key), directChat === identity {
                 if alertInboxVisible { alertFeedFailed = true }
                 else { privateError = "Cette notification n’est plus disponible pour ce compte." }
             }
+            return true
+        } catch {
+            if !Task.isCancelled, signedIn(as: key), directChat === identity, alertInboxVisible {
+                alertFeedFailed = true
+            }
+            return false
         }
     }
 
@@ -1529,25 +1595,6 @@ struct KutanaCloudPreview: View {
                         }
                     }
                 }
-                if ownerScope == nil, let nativeAction {
-                    Section {
-                        switch nativeAction {
-                        case .job:
-                            if case .job(let job) = nativeAction {
-                                KutanaJobApplyButton(allowsQuick: quickApplyEnabled || quickApplyFixture,
-                                    onCV: { Task { await openPrivateContact(nativeAction) } },
-                                    onQuick: { quickApplication(job) })
-                            }
-                            if !publicationAuthorized && !applicationPDFUITest {
-                                Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("kutana-application-sign-in-hint")
-                            }
-                        case .listing(let listing):
-                            listingSellerContact(listing)
-                        }
-                    }
-                }
                 #endif
                 if let contact {
                     Section {
@@ -1572,23 +1619,38 @@ struct KutanaCloudPreview: View {
             await verifyListingSeller(key)
         }
         #endif
-        .safeAreaInset(edge: .bottom) {
-            Button {
-                toggleBookmark(id: id, kind: kind, in: bookmarks)
-            } label: {
-                Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
-                      systemImage: bookmarked ? "heart.fill" : "heart")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Color.primary.opacity(0.10), in: Capsule())
-                    .contentShape(Capsule())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 4) {
+                HStack(alignment: .center, spacing: 10) {
+                    #if KUTANA_NATIVE_CANDIDATE
+                    if ownerScope == nil, let nativeAction {
+                        switch nativeAction {
+                        case .job(let job):
+                            KutanaJobApplyButton(allowsQuick: quickApplyEnabled || quickApplyFixture,
+                                onCV: { Task { await openPrivateContact(nativeAction) } },
+                                onQuick: { quickApplication(job) })
+                        case .listing(let listing):
+                            VStack(alignment: .leading, spacing: 4) {
+                                listingSellerContact(listing)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        detailFavoriteButton(id: id, kind: kind, bookmarks: bookmarks, bookmarked: bookmarked, compact: true)
+                    } else {
+                        detailFavoriteButton(id: id, kind: kind, bookmarks: bookmarks, bookmarked: bookmarked, compact: false)
+                    }
+                    #else
+                    detailFavoriteButton(id: id, kind: kind, bookmarks: bookmarks, bookmarked: bookmarked, compact: false)
+                    #endif
+                }
+                #if KUTANA_NATIVE_CANDIDATE
+                if ownerScope == nil, case .job? = nativeAction, !publicationAuthorized && !applicationPDFUITest {
+                    Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("kutana-application-sign-in-hint")
+                }
+                #endif
             }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: bookmarked)
-            .accessibilityIdentifier("kutana-save-favorite")
-            .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Ajoute cette fiche à tes favoris")
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
             .background(.bar)
@@ -1611,6 +1673,33 @@ struct KutanaCloudPreview: View {
 
     private func bookmarkIDs(_ stored: String) -> Set<String> {
         Set(stored.split(separator: ",").map(String.init))
+    }
+
+    private func detailFavoriteButton(id: UUID, kind: String, bookmarks: Binding<String>,
+                                      bookmarked: Bool, compact: Bool) -> some View {
+        Button {
+            toggleBookmark(id: id, kind: kind, in: bookmarks)
+        } label: {
+            Group {
+                if compact {
+                    Image(systemName: bookmarked ? "heart.fill" : "heart")
+                } else {
+                    Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
+                          systemImage: bookmarked ? "heart.fill" : "heart")
+                }
+            }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 48, maxWidth: compact ? 48 : .infinity, minHeight: 48)
+                .background(Color.primary.opacity(0.10), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: bookmarked)
+        .accessibilityLabel(bookmarked ? "Favori enregistré" : "Enregistrer en favori")
+        .accessibilityIdentifier("kutana-save-favorite")
+        .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Ajoute cette fiche à tes favoris")
     }
 
     private func filterMenu(_ name: String, selection: Binding<String?>, values: [String]) -> some View {

@@ -1,4 +1,5 @@
 import CloudKit
+import CryptoKit
 import Foundation
 import os
 
@@ -8,7 +9,7 @@ actor KutanaPrivateApplicationTransfer {
     enum Rejection: Error, Equatable {
         case notConfirmed, accountUnavailable, wrongAccount, recipientChanged
         case invalidInvitation, invalidSavedRecord, invalidAccess, missingPDF, ownOffer
-        case preparationFailed, saveUnconfirmed
+        case preparationFailed, saveUnconfirmed, attemptNotFound, pendingDifferentPDF, priorAttemptRequiresCheck
     }
 
     struct Review: Sendable {
@@ -22,9 +23,9 @@ actor KutanaPrivateApplicationTransfer {
             .init(id: id, jobID: jobID, applicant: applicant, recruiter: recruiter, pageCount: pageCount)
         }
 
-        fileprivate init(jobID: UUID, applicant: CKRecord.ID, recruiter: CKRecord.ID,
+        fileprivate init(id: UUID = UUID(), jobID: UUID, applicant: CKRecord.ID, recruiter: CKRecord.ID,
                          pdf: KutanaApplicationPDF) {
-            self.id = UUID()
+            self.id = id
             self.jobID = jobID
             self.applicant = applicant
             self.recruiter = recruiter
@@ -38,6 +39,74 @@ actor KutanaPrivateApplicationTransfer {
         fileprivate let applicant: CKRecord.ID
         fileprivate let recruiter: CKRecord.ID
         fileprivate let pageCount: Int
+    }
+
+    /// One local attempt per job and verified CloudKit applicant. No document, original filename,
+    /// share URL, or clear-text private identifier is retained. The immutable reference is
+    /// reserved before the record write, including if its response is lost or the app exits.
+    struct Attempt: Codable, Equatable, Sendable {
+        let id: UUID
+        let recruiterProof: String
+        let documentProof: String
+        let pageCount: Int
+
+        init(_ review: Review) {
+            self.init(id: review.id, recruiter: review.recruiter, document: review.pdf)
+        }
+
+        init(id: UUID, recruiter: CKRecord.ID, document: KutanaApplicationPDF) {
+            self.id = id
+            recruiterProof = Self.proof(recruiter)
+            documentProof = Self.digest(document.bytes)
+            pageCount = document.pageCount
+        }
+
+        func canReuse(recruiter: CKRecord.ID, pdf: KutanaApplicationPDF) -> Bool {
+            recruiterProof == Self.proof(recruiter)
+                && pageCount == pdf.pageCount && documentProof == Self.digest(pdf.bytes)
+        }
+
+        func verification(jobID: UUID, applicant: CKRecord.ID, recruiter: CKRecord.ID) throws -> Verification {
+            guard recruiterProof == Self.proof(recruiter) else { throw Rejection.recipientChanged }
+            return .init(id: id, jobID: jobID, applicant: applicant, recruiter: recruiter, pageCount: pageCount)
+        }
+
+        static func key(jobID: UUID, applicant: CKRecord.ID) -> String {
+            "kutana.pendingPrivateCV.v1." + digest(Data((jobID.uuidString + ":" + proof(applicant)).utf8))
+        }
+
+        fileprivate static func proof(_ id: CKRecord.ID) -> String {
+            let components = [id.recordName, id.zoneID.zoneName, id.zoneID.ownerName]
+            return digest(Data(components.map { "\($0.utf8.count):" + $0 }.joined().utf8))
+        }
+
+        private static func digest(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    /// The sender view uses a single actor even as sheets are recreated; route-specific
+    /// accounts are always verified, not provided by a client or a persisted marker.
+    static let sender = KutanaPrivateApplicationTransfer()
+    private var sending = Set<String>()
+
+    private func attempt(jobID: UUID, applicant: CKRecord.ID) throws -> Attempt? {
+        let key = Attempt.key(jobID: jobID, applicant: applicant)
+        guard let value = UserDefaults.standard.object(forKey: key) else { return nil }
+        guard let encoded = value as? Data, let attempt = try? JSONDecoder().decode(Attempt.self, from: encoded) else {
+            // Corrupt local state is uncertain, not authorization for a new upload.
+            throw Rejection.priorAttemptRequiresCheck
+        }
+        return attempt
+    }
+
+    func pendingVerification(jobID: UUID) async throws -> Verification? {
+        let applicant = try await currentAccount()
+        guard let attempt = try attempt(jobID: jobID, applicant: applicant) else { return nil }
+        let recruiter = try await catalogue.verifiedContactRecipient(id: jobID, subject: .job)
+        try await requireAccount(applicant)
+        try Self.validateAccountAndRecipient(applicant: applicant, recruiter: recruiter)
+        return try attempt.verification(jobID: jobID, applicant: applicant, recruiter: recruiter)
     }
 
     private static let log = Logger(subsystem: "fr.yaroconsulting.kutana", category: "application-transfer")
@@ -80,7 +149,11 @@ actor KutanaPrivateApplicationTransfer {
         let recruiter = try await catalogue.verifiedContactRecipient(id: jobID, subject: .job)
         try await requireAccount(applicant)
         try Self.validateAccountAndRecipient(applicant: applicant, recruiter: recruiter)
-        return Review(jobID: jobID, applicant: applicant, recruiter: recruiter, pdf: pdf)
+        let previous = try attempt(jobID: jobID, applicant: applicant)
+        if let previous, !previous.canReuse(recruiter: recruiter, pdf: pdf) {
+            throw Rejection.pendingDifferentPDF
+        }
+        return Review(id: previous?.id ?? UUID(), jobID: jobID, applicant: applicant, recruiter: recruiter, pdf: pdf)
     }
 
     /// Saves an immutable review and named CKShare together. It does not send an invitation.
@@ -91,6 +164,19 @@ actor KutanaPrivateApplicationTransfer {
         try await requireAccount(review.applicant)
         guard try await catalogue.verifiedContactRecipient(id: review.jobID, subject: .job) == review.recruiter else {
             throw Rejection.recipientChanged
+        }
+
+        let key = Attempt.key(jobID: review.jobID, applicant: review.applicant)
+        guard sending.insert(key).inserted else { throw Rejection.priorAttemptRequiresCheck }
+        defer { sending.remove(key) }
+        let marker = Attempt(review)
+        if let previous = try attempt(jobID: review.jobID, applicant: review.applicant) {
+            guard previous == marker else { throw Rejection.priorAttemptRequiresCheck }
+            do { return try await verifyExistingInvitation(review.verification) }
+            catch Rejection.attemptNotFound {
+                // Reuse the same UUID after a definitive missing record, never overwrite.
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw Rejection.saveUnconfirmed }
         }
 
         let db = container.privateCloudDatabase
@@ -128,6 +214,7 @@ actor KutanaPrivateApplicationTransfer {
         // Pin the account again after the asynchronous zone operation.
         try await requireAccount(review.applicant)
         try Task.checkCancellation()
+        UserDefaults.standard.set(try JSONEncoder().encode(marker), forKey: key)
         do {
             let update = try await db.modifyRecords(saving: [root, share], deleting: [],
                                                     savePolicy: .ifServerRecordUnchanged, atomically: true)
@@ -159,9 +246,16 @@ actor KutanaPrivateApplicationTransfer {
         let zone = KutanaPrivateCloud.makeZone(kind: .applicationCV, id: check.id)
         let id = CKRecord.ID(recordName: check.id.uuidString.lowercased(), zoneID: zone.zoneID)
         let db = container.privateCloudDatabase
-        let data = try await db.records(for: [id], desiredKeys: [Field.jobID, Field.pageCount])
-        guard let root = try data[id]?.get(),
-              let shareID = root.share?.recordID, shareID.zoneID == id.zoneID,
+        let root: CKRecord
+        do {
+            let data = try await db.records(for: [id], desiredKeys: [Field.jobID, Field.pageCount])
+            guard let saved = try data[id]?.get() else { throw Rejection.invalidSavedRecord }
+            root = saved
+        } catch let error as CKError where error.code == .unknownItem {
+            // Only a missing ROOT permits preparing that very same ID again.
+            throw Rejection.attemptNotFound
+        }
+        guard let shareID = root.share?.recordID, shareID.zoneID == id.zoneID,
               let share = try await db.record(for: shareID) as? CKShare, share.recordID == shareID else {
             throw Rejection.invalidSavedRecord
         }

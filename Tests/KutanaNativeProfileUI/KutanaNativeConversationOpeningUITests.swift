@@ -13,8 +13,10 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         XCTAssertTrue(listing.isHittable)
         listing.tap()
         let discuss = app.buttons["kutana-contact-listing-seller"]
-        for _ in 0..<7 where !discuss.isHittable { app.swipeUp() }
-        XCTAssertTrue(discuss.isHittable)
+        XCTAssertTrue(discuss.waitForExistence(timeout: 5))
+        XCTAssertTrue(discuss.isHittable, "The seller CTA must be visible before any scrolling in the detail.")
+        XCTAssertGreaterThanOrEqual(discuss.frame.height, 44)
+        XCTAssertTrue(app.buttons["kutana-save-favorite"].isHittable)
         attach("01-discuter-avec-le-vendeur", app)
         discuss.tap()
         let field = app.textFields["kutana-chat-compose"]
@@ -38,6 +40,8 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         attach("03-conversation-saisie", app)
         let send = app.buttons["kutana-chat-send"]
         XCTAssertTrue(send.isEnabled)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        XCTAssertEqual(send.label, "Envoyer")
         send.tap()
         let pending = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "cet article est toujours disponible")).firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 3))

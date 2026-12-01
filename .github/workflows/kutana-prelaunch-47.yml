@@ -48,6 +48,24 @@ jobs:
       - run: psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_supabase_chat/test_chat.sql
         env:
           PGPASSWORD: local-only
+  moderation-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 4s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_chat_auto/moderation.test.sql
+        env:
+          PGPASSWORD: local-only
   ios:
     runs-on: macos-26
     timeout-minutes: 55
@@ -58,6 +76,47 @@ jobs:
       - run: brew install xcodegen
       - name: Run Swift contract smoke tests
         run: bash Tests/run-smoke.sh
+      - name: Apple-native catalogue mapping tests
+        if: success() || failure()
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macosx13.0" \
+            iOS/KUTANA/Core/Domain/Models.swift \
+            iOS/KUTANA/Core/Domain/Drafts.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudCatalogue.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudIdentity.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateCloud.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPublicRecordFactory.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudPublication.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateInvitation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaListingPhotos.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaCloudListingMedia.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaSellerLifecycle.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateSellerArchive.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateMessage.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaLocalAvatar.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaModerationReport.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRead.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationWrite.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaContactPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaApplicationPDF.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateConversationRoute.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaOutgoingConversationInvitation.swift \
+            Tests/KutanaPrivateConversationRouteSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaPrivateApplicationTransfer.swift \
+            Tests/KutanaPrivateApplicationAccessSmoke.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaRecognition.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaFeaturedRotation.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaAlertPolicy.swift \
+            iOS/KUTANA/Core/CloudKit/KutanaWritingPolicy.swift \
+            iOS/KUTANA/Core/Storage/SecureTokenStore.swift \
+            Tests/cloud_catalogue_smoke.swift -o /tmp/kutana-cloud-catalogue
+          /tmp/kutana-cloud-catalogue
+      - name: Validate coordinated chat reconnects
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          swiftc -D KUTANA_NATIVE_CANDIDATE -o "$RUNNER_TEMP/kutana-chat-races" Tests/direct_chat_session_races.swift iOS/KUTANA/Core/CloudKit/KutanaDirectChatSession.swift
+          "$RUNNER_TEMP/kutana-chat-races"
       - if: success() || failure()
         id: project
         run: xcodegen generate
@@ -71,7 +130,7 @@ jobs:
           product="$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Release-iphoneos/KUTANANative.app/PrivacyInfo.xcprivacy' -print -quit)"
           test -n "$product"
           plutil -lint "$product"
-          cmp "$product" iOS/KUTANA/Resources/PrivacyInfo.xcprivacy
+          python3 -c 'import plistlib,sys; assert all(plistlib.load(open(p, "rb")) == plistlib.load(open(sys.argv[1], "rb")) for p in sys.argv[2:])' "$product" iOS/KUTANA/Resources/PrivacyInfo.xcprivacy
       - name: Run all native iPhone UI tests with synthetic data
         if: steps.project.outcome == 'success' && !cancelled()
         run: |
