@@ -27,3 +27,4 @@ jobs:
       - run: psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f staging/kutana_supabase_chat/test_chat.sql
         env:
           PGPASSWORD: local-only
+      - run: node --test staging/kutana_supabase_chat/gateway.test.mjs staging/kutana_supabase_chat/cloudkit.test.mjs
