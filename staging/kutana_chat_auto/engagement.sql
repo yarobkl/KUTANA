@@ -17,7 +17,7 @@ revoke all on all tables in schema kutana_engagement from public, anon, authenti
 create function public.kutana_publication_engagement(p_kind text, p_reference uuid,
   p_action text, p_digest text default null, p_owner text default null, p_favorite boolean default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare viewer text;
+declare v_account text;
 begin
   if p_kind is null or p_kind not in ('job','listing') or p_reference is null
      or p_action is null or p_action not in ('stats','view','favorite')
@@ -26,28 +26,28 @@ begin
     raise exception using errcode='22023', message='Invalid engagement request';
   end if;
   if p_digest is not null then
-    select s.owner_hash into viewer from kutana_chat_auto.sessions s
+    select s.owner_hash into v_account from kutana_chat_auto.sessions s
       where s.digest=p_digest and s.until_at>statement_timestamp();
   end if;
-  if (p_digest is not null or p_action <> 'stats') and viewer is null then
+  if (p_digest is not null or p_action <> 'stats') and v_account is null then
     raise exception using errcode='28000',message='Invalid session';
   end if;
-  if p_action='view' and viewer<>p_owner then
-    insert into kutana_engagement.views values(p_kind,p_reference,viewer) on conflict do nothing;
+  if p_action='view' and v_account<>p_owner then
+    insert into kutana_engagement.views values(p_kind,p_reference,v_account) on conflict do nothing;
   elsif p_action='favorite' then
     -- Serialize sets/removals from the same account, never other accounts.
-    perform pg_advisory_xact_lock(hashtextextended(p_kind || p_reference::text || viewer,447222));
+    perform pg_advisory_xact_lock(hashtextextended(p_kind || p_reference::text || v_account,447222));
     if p_favorite then
-      insert into kutana_engagement.favorites values(p_kind,p_reference,viewer) on conflict do nothing;
+      insert into kutana_engagement.favorites values(p_kind,p_reference,v_account) on conflict do nothing;
     else
-      delete from kutana_engagement.favorites f where f.kind=p_kind and f.publication=p_reference and f.viewer=viewer;
+      delete from kutana_engagement.favorites f where f.kind=p_kind and f.publication=p_reference and f.viewer=v_account;
     end if;
   end if;
   return jsonb_build_object(
     'views',(select count(*) from kutana_engagement.views v where v.kind=p_kind and v.publication=p_reference),
     'favorites',(select count(*) from kutana_engagement.favorites f where f.kind=p_kind and f.publication=p_reference),
-    'is_favorite',case when viewer is null then null else exists(select 1 from kutana_engagement.favorites f
-      where f.kind=p_kind and f.publication=p_reference and f.viewer=viewer) end);
+    'is_favorite',case when v_account is null then null else exists(select 1 from kutana_engagement.favorites f
+      where f.kind=p_kind and f.publication=p_reference and f.viewer=v_account) end);
 end;
 $$;
 revoke all on function public.kutana_publication_engagement(text,uuid,text,text,text,boolean) from public, anon, authenticated;
