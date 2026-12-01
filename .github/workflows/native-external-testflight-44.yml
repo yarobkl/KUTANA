@@ -21,7 +21,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd 'pg_isready -U postgres'
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 4s
           --health-retries 10
@@ -139,9 +139,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '5dddd229bc0a04db1f3b71500d4fb6d786ee93b7'
-          test "$(git diff --name-only HEAD^ HEAD | wc -l | tr -d ' ')" = '5'
-          test "$(git diff --name-only HEAD^ HEAD -- iOS/)" = ''
+          test "$(git rev-parse HEAD^)" = '7ad34b280d8bb24b2011133fb40160f4b0121ef5'
+          test "$(git diff --name-only HEAD^ HEAD | wc -l | tr -d ' ')" = '2'
+          test "$(git diff --name-only HEAD^ HEAD -- iOS/)" = 'iOS/KUTANA/Core/CloudKit/KutanaDirectChatScreen.swift'
 
       - name: Check Apple API access without revealing credentials
         shell: bash

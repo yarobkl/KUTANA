@@ -133,7 +133,7 @@ struct KutanaDirectChatScreen: View {
                 if !Task.isCancelled, active, activeThread == nil { threads = rows }
             }
         } catch {
-            if !Task.isCancelled, active, error == nil { error = "Les messages ne sont pas disponibles pour le moment." }
+            if !Task.isCancelled, active, self.error == nil { self.error = "Les messages ne sont pas disponibles pour le moment." }
         }
     }
 
