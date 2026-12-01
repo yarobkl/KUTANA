@@ -1,7 +1,7 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false, applicationFixture: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false, applicationFixture: Bool = false, applicationSend: Bool = false, quickApply: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
@@ -10,6 +10,8 @@ final class KutanaNativePublicationUITests: XCTestCase {
         if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
         if ownListing { app.launchArguments += ["-kutanaOwnListingFixture", "-kutanaGalleryLifecycleQA"] }
         if applicationFixture { app.launchArguments += ["-kutanaApplicationPDFUITest"] }
+        if applicationSend { app.launchArguments += ["-kutanaApplicationSendUITest"] }
+        if quickApply { app.launchArguments += ["-kutanaQuickApplyUITest"] }
         app.launch()
         return app
     }
@@ -292,6 +294,56 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertEqual(app.buttons["kutana-application-import-cv"].label, "Remplacer le CV")
     }
 
+    func testVerifiedPDFShowsProminentSendButtonAndRequiresIntent() {
+        let app = launch(market: false, applicationFixture: true, applicationSend: true)
+        tap(element("kutana-job-00000000-0000-4000-8000-000000000001", in: app), in: app, scroll: true)
+        openSheet(triggerID: "kutana-open-application", title: "Postuler", in: app, scroll: true)
+        XCTAssertFalse(app.buttons["kutana-application-confirm"].exists)
+        tap(app.buttons["kutana-application-import-cv"], in: app)
+        let send = app.buttons["kutana-application-confirm"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertTrue(send.label.contains("Envoyer ma candidature"))
+        captureApplication("candidature-avec-cv", app)
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+        let confirm = app.buttons["Préparer l’envoi privé"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        let status = element("kutana-application-status", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(status.label.contains("aucun CV n’a été envoyé"))
+    }
+
+    func testQuickApplicationUsesProfileAndRequiresPhoneWithoutCV() {
+        let app = launch(market: false, applicationFixture: true, quickApply: true)
+        tap(element("kutana-job-00000000-0000-4000-8000-000000000001", in: app), in: app, scroll: true)
+        tap(app.buttons["kutana-open-application"], in: app, scroll: true)
+        let option = app.buttons["Candidature rapide"]
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        captureApplication("choix-candidature", app)
+        option.tap()
+        let phone = app.textFields["kutana-quick-phone"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Camille Exemple"].exists)
+        captureApplication("candidature-rapide", app)
+        XCTAssertFalse(app.buttons["kutana-application-import-cv"].exists)
+        let send = app.buttons["kutana-quick-send"]
+        XCTAssertFalse(send.isEnabled)
+        phone.tap()
+        phone.typeText("99999999")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(element("kutana-quick-status", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("kutana-quick-status", in: app).label.contains("aucune candidature envoyée"))
+    }
+
+    private func captureApplication(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory() {
         let app = launch(market: true)
         let strip = element("kutana-market-category-strip", in: app)
@@ -305,3 +357,4 @@ final class KutanaNativePublicationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Manette de recette"].exists)
     }
 }
+

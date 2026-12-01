@@ -53,18 +53,47 @@ struct KutanaSupabaseChatTransport: Sendable {
         let config: Configuration = try await request(["action": "configuration"])
         guard !config.appleApiToken.isEmpty else { throw Failure.configuration }
         let container = CKContainer(identifier: "iCloud.fr.yaroconsulting.kutana")
-        let appleToken: String = try await withCheckedThrowingContinuation { continuation in
-            let operation = CKFetchWebAuthTokenOperation(apiToken: config.appleApiToken)
+        let appleToken = try await webToken(config.appleApiToken, container: container)
+        try Task.checkCancellation()
+        let grant: Grant
+        do {
+            grant = try await request(["action": "session", "web_auth_token": appleToken])
+        } catch Failure.requestRejected(401) {
+            // No second sign-in: prove the system creator of a short-lived,
+            // owner-only CloudKit record using a fresh single-use Apple token.
+            grant = try await proofGrant(apiToken: config.appleApiToken, container: container)
+        }
+        guard grant.token.utf8.count == 64, grant.expiresIn > 0 else { throw Failure.invalidResponse }
+        return Session(token: grant.token, validUntil: Date().addingTimeInterval(TimeInterval(min(grant.expiresIn, 900))))
+    }
+
+    private func webToken(_ apiToken: String, container: CKContainer) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            let operation = CKFetchWebAuthTokenOperation(apiToken: apiToken)
             operation.fetchWebAuthTokenResultBlock = { continuation.resume(with: $0) }
             operation.qualityOfService = .userInitiated
             operation.configuration.timeoutIntervalForRequest = 5
             operation.configuration.timeoutIntervalForResource = 8
             container.privateCloudDatabase.add(operation)
         }
+    }
+
+    private func proofGrant(apiToken: String, container: CKContainer) async throws -> Grant {
         try Task.checkCancellation()
-        let grant: Grant = try await request(["action": "session", "web_auth_token": appleToken])
-        guard grant.token.utf8.count == 64, grant.expiresIn > 0 else { throw Failure.invalidResponse }
-        return Session(token: grant.token, validUntil: Date().addingTimeInterval(TimeInterval(min(grant.expiresIn, 900))))
+        let ownerBefore = try await container.userRecordID()
+        let proofID = UUID()
+        let recordID = CKRecord.ID(recordName: "kchat-" + proofID.uuidString.lowercased())
+        let record = CKRecord(recordType: "ChatIdentityProof", recordID: recordID)
+        record["proofVersion"] = NSNumber(value: 1)
+        let database = container.publicCloudDatabase
+        let saved = try await database.save(record)
+        defer { Task { _ = try? await database.deleteRecord(withID: recordID) } }
+        guard saved.recordID == recordID, try await container.userRecordID() == ownerBefore else { throw Failure.identity }
+        let freshToken = try await webToken(apiToken, container: container)
+        try Task.checkCancellation()
+        guard try await container.userRecordID() == ownerBefore else { throw Failure.identity }
+        return try await request(["action":"proof_session", "reference":proofID.uuidString,
+                                  "web_auth_token":freshToken])
     }
 
     func existingThread(listing id: UUID, session: Session) async throws -> UUID? {
@@ -94,8 +123,47 @@ struct KutanaSupabaseChatTransport: Sendable {
         try await request(["action":"messages","reference":thread.uuidString], session: session)
     }
 
-    private func request<T: Decodable>(_ body: [String: String], session: Session? = nil) async throws -> T {
-        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] == "configuration" ? 5 : 10)
+    struct QuickReceipt: Decodable, Sendable {
+        let submitted: Bool
+        let alreadySubmitted: Bool
+    }
+    struct QuickApplicant: Decodable, Sendable {
+        let givenName: String
+        let familyName: String
+        let phone: String
+        let receivedAt: String
+    }
+
+    func quickApply(job: UUID, given: String, family: String, phone: String,
+                    session: Session) async throws -> QuickReceipt {
+        let receipt: QuickReceipt = try await request(["action":"quick_apply","reference":job.uuidString,
+             "given_name":given,"family_name":family,"phone":phone], session: session)
+        guard receipt.submitted else { throw Failure.invalidResponse }
+        return receipt
+    }
+
+    func quickApplications(job: UUID, before: String?, session: Session) async throws -> [QuickApplicant] {
+        var payload = ["action":"quick_applications","reference":job.uuidString]
+        if let before { payload["before"] = before }
+        return try await request(payload, session: session)
+    }
+
+    struct Engagement: Decodable, Sendable {
+        let views: Int
+        let favorites: Int
+        let isFavorite: Bool?
+    }
+
+    func engagement(_ publication: UUID, kind: String, operation: String,
+                    favorite: Bool? = nil, session: Session? = nil) async throws -> Engagement {
+        var payload: [String: any Sendable] = ["action": "engagement", "reference": publication.uuidString,
+                                                  "kind": kind, "operation": operation]
+        if let favorite { payload["favorite"] = favorite }
+        return try await request(payload, session: session)
+    }
+
+    private func request<T: Decodable>(_ body: [String: any Sendable], session: Session? = nil) async throws -> T {
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body["action"] as? String == "configuration" ? 5 : 10)
         request.httpMethod = "POST"
         request.setValue(publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -110,3 +178,4 @@ struct KutanaSupabaseChatTransport: Sendable {
         return try decoder.decode(T.self, from: data)
     }
 }
+

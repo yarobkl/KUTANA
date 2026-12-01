@@ -24,14 +24,18 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Continuer avec Apple"].exists)
         XCTAssertFalse(app.staticTexts["Connexion en arrière-plan…"].exists)
         attach("02-conversation-ouverte", app)
-        field.tap()
-        field.typeText("Bonjour, est-ce toujours disponible ?")
-        XCTAssertTrue(String(describing: field.value).contains("Bonjour"))
+        let starter = app.buttons["kutana-chat-suggestion-availability"]
+        XCTAssertTrue(starter.waitForExistence(timeout: 5))
+        starter.tap()
+        XCTAssertTrue(String(describing: field.value).contains("cet article est toujours disponible"))
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Toi : ")).firstMatch.exists)
+        field.typeText(" Merci !")
+        XCTAssertTrue(String(describing: field.value).contains("Merci"))
         attach("03-conversation-saisie", app)
         let send = app.buttons["kutana-chat-send"]
         XCTAssertTrue(send.isEnabled)
         send.tap()
-        let pending = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Bonjour, est-ce toujours disponible ?")).firstMatch
+        let pending = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "cet article est toujours disponible")).firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["Lu"].exists)
         XCTAssertFalse(app.staticTexts["Reçu"].exists)

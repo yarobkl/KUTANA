@@ -189,10 +189,12 @@ struct KutanaMyPublications: View {
 /// No configured metric service means no trusted measurement. Never present
 /// a cached local bookmark count (or a fabricated zero) as a public total.
 struct KutanaPublicPublicationStats: View {
+    var views: Int? = nil
+    var favorites: Int? = nil
     var body: some View {
-        LabeledContent("Vues", value: "Indisponible")
+        LabeledContent("Vues", value: views?.formatted() ?? "Indisponible")
             .accessibilityIdentifier("kutana-public-view-unavailable")
-        LabeledContent("Favoris", value: "Indisponible")
+        LabeledContent("Favoris", value: favorites?.formatted() ?? "Indisponible")
             .accessibilityIdentifier("kutana-public-favorites-unavailable")
     }
 }
@@ -244,3 +246,4 @@ struct KutanaImportedApplicationCount: View {
     }
 }
 #endif
+

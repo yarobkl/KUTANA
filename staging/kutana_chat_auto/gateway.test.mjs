@@ -68,3 +68,13 @@ test("receipt route sends only a verified action and exact thread and anchor to 
   assert.equal((await h(request({action:"read",reference:listing,id:message,peer:"_forged"},secret))).status,200);
   assert.equal((await h(request({action:"read",reference:listing},secret))).status,400);
 });
+
+test("caller accepts the documented nested iCloud lookup identity and rejects disagreement",async()=>{
+  let user={lookupInfo:{userRecordName:"_owner"}};
+  const apple=appleReader({environment:"production",apiToken:"test-api-123",fetcher:async()=>Response.json({users:[user]})});
+  assert.equal(await apple.owner("test-web-token"),"_owner");
+  user={userRecordName:"_owner",lookupInfo:{userRecordName:"_other"}};
+  assert.equal(await apple.owner("test-web-token"),null);
+  user={lookupInfo:{emailAddress:"not-used@example.test"}};
+  assert.equal(await apple.owner("test-web-token"),null);
+});

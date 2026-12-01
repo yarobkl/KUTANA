@@ -1,0 +1,27 @@
+name: KUTANA native private CV button QA
+on:
+  push:
+    branches: [fix/kutana-native-cv-send-20261201]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Verify native CV path with fixture only
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          xcrun simctl boot "$device" || true
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testVerifiedPDFShowsProminentSendButtonAndRequiresIntent \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testSyntheticPDFStaysLocallyVerifiedWhenApplyingToOwnOfferIsBlocked \
+            CODE_SIGNING_ALLOWED=NO test
