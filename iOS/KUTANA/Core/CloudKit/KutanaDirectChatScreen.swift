@@ -1,5 +1,4 @@
 #if KUTANA_NATIVE_CANDIDATE
-import AuthenticationServices
 import SwiftUI
 
 @MainActor
@@ -66,9 +65,10 @@ struct KutanaDirectChatScreen: View {
                 guard active else { return }
                 await identity.restore(profileKey: profileKey)
             }
-            .task(id: Refresh(active: active, thread: activeThread, account: identity.session?.user.id)) {
+            .task(id: Refresh(active: active, thread: activeThread, account: identity.session?.id)) {
                 guard active, identity.session != nil else { return }
                 while !Task.isCancelled {
+                    await identity.restore(profileKey: profileKey)
                     await load()
                     do { try await Task.sleep(for: .seconds(12)) } catch { return }
                 }
@@ -89,7 +89,7 @@ struct KutanaDirectChatScreen: View {
         Section {
             if threads.isEmpty { Text("Aucun message pour le moment.") }
             ForEach(threads) { thread in
-                Button("Conversation") {
+                Button(thread.title ?? "Conversation") {
                     messages = []
                     activeThread = thread.id
                 }
@@ -99,18 +99,11 @@ struct KutanaDirectChatScreen: View {
 
     private var activation: some View {
         VStack(spacing: 12) {
-            if identity.working {
-                ProgressView("Activation de Messages…")
+            if let issue = identity.error {
+                Text(issue).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Réessayer") { Task { await identity.restore(profileKey: profileKey) } }
             } else {
-                Text("Active Messages avec ton compte Apple pour écrire.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                SignInWithAppleButton(.continue, onRequest: identity.configure) { result in
-                    Task { await identity.complete(result, profileKey: profileKey) }
-                }
-                .frame(maxWidth: 280)
-                .frame(height: 48)
+                ProgressView("Ouverture de la messagerie…")
             }
         }
         .frame(maxWidth: .infinity)
@@ -122,18 +115,15 @@ struct KutanaDirectChatScreen: View {
                 LazyVStack(spacing: 9) {
                     if session == nil {
                         activation.padding(.top, 44)
-                        if let issue = identity.error {
-                            Text(issue).font(.footnote).foregroundStyle(.secondary)
-                        }
                     } else if messages.isEmpty {
                         Text("Commence la conversation")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.top, 44)
                     }
-                    if let session {
+                    if session != nil {
                         ForEach(messages) { note in
-                            bubble(note.body, mine: note.senderId == session.user.id)
+                            bubble(note.body, mine: note.mine)
                                 .id(note.id)
                         }
                     }
@@ -223,17 +213,27 @@ struct KutanaDirectChatScreen: View {
             if let requested {
                 let rows = try await identity.transport.messages(thread: requested, session: session)
                 guard !Task.isCancelled, active, requested == activeThread,
-                      identity.session?.user.id == session.user.id else { return }
+                      identity.session?.id == session.id else { return }
                 messages = Array(rows.reversed())
-                if let pending, rows.contains(where: { $0.id == pending.id && $0.senderId == session.user.id }) {
+                if let pending, rows.contains(where: { $0.id == pending.id && $0.mine }) {
                     self.pending = nil
                     draft = ""
                     error = nil
                 }
-            } else if listing == nil {
+            } else if let listing {
+                let found = try await identity.transport.existingThread(listing: listing.id, session: session)
+                if !Task.isCancelled, active, activeThread == nil, identity.session?.id == session.id {
+                    activeThread = found
+                }
+            } else {
                 let rows = try await identity.transport.inbox(session: session)
                 if !Task.isCancelled, active, activeThread == nil { threads = rows }
             }
+        } catch Transport.Failure.requestRejected(401) {
+            identity.invalidate(session.id)
+            await identity.restore(profileKey: profileKey)
+        } catch Transport.Failure.requestRejected(404) {
+            // The local composer remains visible. An explicit send reports an unavailable contact.
         } catch {
             if !Task.isCancelled, active, self.error == nil { self.error = "Les messages ne sont pas disponibles pour le moment." }
         }
@@ -260,16 +260,21 @@ struct KutanaDirectChatScreen: View {
                 result = try await identity.transport.sendFromListing(listing.id, id: operation.id,
                                                                       body: operation.body, session: session)
             } else { return }
-            guard !Task.isCancelled, active, identity.session?.user.id == session.user.id else { return }
+            guard !Task.isCancelled, active, identity.session?.id == session.id else { return }
             if let thread = result.threadId { activeThread = thread }
             if !messages.contains(where: { $0.id == result.id }) { messages.append(result) }
             pending = nil
             draft = ""
+        } catch Transport.Failure.requestRejected(401) {
+            guard !Task.isCancelled, active else { return }
+            identity.invalidate(session.id)
+            await identity.restore(profileKey: profileKey)
+            self.error = "Session renouvelée. Ton brouillon est conservé."
         } catch Transport.Failure.requestRejected(404) {
             guard !Task.isCancelled, active else { return }
             pending = nil
             self.error = listing != nil
-                ? "Contact indisponible. Sur une annonce active, vérifie que l’autre personne a activé Messages dans KUTANA."
+                ? "Cette annonce ou ce contact n’est plus disponible. Ton brouillon est conservé."
                 : "Cette conversation n’est plus disponible."
         } catch {
             if !Task.isCancelled, active { self.error = "Envoi non confirmé. Tu peux réessayer sans créer de doublon." }
