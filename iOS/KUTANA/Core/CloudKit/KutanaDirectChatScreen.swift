@@ -45,8 +45,11 @@ struct KutanaDirectChatScreen: View {
                 } else if lifecycle != .active {
                     ContentUnavailableView("Messagerie privée", systemImage: "bubble.left")
                 } else if conversation {
-                    conversationView(identity.session)
-                        .safeAreaInset(edge: .top, spacing: 0) { recipientContext }
+                    VStack(spacing: 0) {
+                        recipientContext
+                        conversationView(identity.session)
+                        composer()
+                    }
                 } else {
                     List {
                         if active {
@@ -288,12 +291,6 @@ struct KutanaDirectChatScreen: View {
                     }
                 }
             }
-            .onChange(of: composing) { _, focused in
-                if focused { reader.scrollTo("kutana-chat-latest", anchor: .bottom) }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            composer()
         }
     }
 
