@@ -303,6 +303,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         let send = app.buttons["kutana-application-confirm"]
         XCTAssertTrue(send.waitForExistence(timeout: 8))
         XCTAssertTrue(send.label.contains("Envoyer ma candidature"))
+        captureApplication("candidature-avec-cv", app)
         XCTAssertTrue(send.isHittable)
         send.tap()
         let confirm = app.buttons["Préparer l’envoi privé"]
@@ -319,10 +320,12 @@ final class KutanaNativePublicationUITests: XCTestCase {
         tap(app.buttons["kutana-open-application"], in: app, scroll: true)
         let option = app.buttons["Candidature rapide"]
         XCTAssertTrue(option.waitForExistence(timeout: 8))
+        captureApplication("choix-candidature", app)
         option.tap()
         let phone = app.textFields["kutana-quick-phone"]
         XCTAssertTrue(phone.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["Camille Exemple"].exists)
+        captureApplication("candidature-rapide", app)
         XCTAssertFalse(app.buttons["kutana-application-import-cv"].exists)
         let send = app.buttons["kutana-quick-send"]
         XCTAssertFalse(send.isEnabled)
@@ -332,6 +335,13 @@ final class KutanaNativePublicationUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(element("kutana-quick-status", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(element("kutana-quick-status", in: app).label.contains("aucune candidature envoyée"))
+    }
+
+    private func captureApplication(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     func testMarketplaceStripScrollsToOtherAndFiltersPreviouslyStoredCategory() {

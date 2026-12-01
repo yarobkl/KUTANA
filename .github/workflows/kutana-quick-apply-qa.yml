@@ -46,4 +46,15 @@ jobs:
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testSyntheticPDFStaysLocallyVerifiedWhenApplyingToOwnOfferIsBlocked \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testQuickApplicationUsesProfileAndRequiresPhoneWithoutCV \
             -only-testing:KUTANANativeProfileUITests/KutanaNativeConversationOpeningUITests \
-            CODE_SIGNING_ALLOWED=NO test
+            -resultBundlePath "$RUNNER_TEMP/kutana-design.xcresult" CODE_SIGNING_ALLOWED=NO test
+      - name: Export simulator screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/kutana-design-captures"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/kutana-design.xcresult" --output-path "$RUNNER_TEMP/kutana-design-captures" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kutana-design-captures
+          path: ${{ runner.temp }}/kutana-design-captures
+          if-no-files-found: ignore
