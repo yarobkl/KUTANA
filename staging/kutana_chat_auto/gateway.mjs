@@ -19,7 +19,7 @@ const smallBody=async(req)=>{
   } finally {reader.releaseLock();}
 };
 
-export function appleReader({environment,apiToken,fetcher=fetch}) {
+export function appleReader({environment,apiToken,fetcher=fetch,diagnose=()=>{}}) {
   if(!["development","production"].includes(environment)||!token(apiToken))throw Error("Invalid configuration");
   const base="https://api.apple-cloudkit.com/database/1/iCloud.fr.yaroconsulting.kutana/"+environment+"/public/";
   async function read(path,body,webAuth) {
@@ -29,7 +29,10 @@ export function appleReader({environment,apiToken,fetcher=fetch}) {
     const r=await fetcher(url,{method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,redirect:"error",
       signal:AbortSignal.timeout(6000),
       headers:{"content-type":"text/plain","cache-control":"no-store","origin":"https://xwhjzftrzikgqweowtus.supabase.co"}});
-    if([400,401,403].includes(r.status)&&webAuth)return null;
+    if([400,401,403].includes(r.status)&&webAuth){
+      diagnose("caller_http_"+r.status);
+      return null;
+    }
     if(!r.ok)throw Error("CloudKit unavailable");
     return r.json();
   }
@@ -37,8 +40,15 @@ export function appleReader({environment,apiToken,fetcher=fetch}) {
     async owner(webAuth) {
       if(!token(webAuth))return null;
       const r=await read("users/caller",null,webAuth);
-      const n=r?.users?.length===1?r.users[0]?.userRecordName:null;
-      return !r?.serverErrorCode&&appleUser(n)?n:null;
+      if(!r)return null;
+      const identity=Array.isArray(r.users)&&r.users.length===1?r.users[0]:null;
+      const direct=identity?.userRecordName, nested=identity?.lookupInfo?.userRecordName;
+      if(r.serverErrorCode||!identity||identity.serverErrorCode||
+         (direct!=null&&nested!=null&&direct!==nested)||!appleUser(direct??nested)){
+        diagnose(r.serverErrorCode||identity?.serverErrorCode?"caller_apple_error":"caller_identity_unavailable");
+        return null;
+      }
+      return direct??nested;
     },
     async listing(id,now=Date.now()) {
       if(!uuid(id))return null;
