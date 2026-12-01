@@ -59,6 +59,14 @@ struct DirectChatFixtureView: View {
                         .background(.regularMaterial)
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let thread, let session {
+                    composer(thread, session: session)
+                        .padding(12)
+                        .frame(maxWidth: .infinity)
+                        .background(.regularMaterial)
+                }
+            }
             .navigationTitle("Messagerie · Recette")
             .toolbar {
                 if thread != nil {
@@ -69,6 +77,7 @@ struct DirectChatFixtureView: View {
                                 inbox = try await client.inbox(session).threads
                                 thread = nil
                                 draft = nil
+                                confirm = false
                                 note = nil
                             }
                         }
@@ -76,12 +85,7 @@ struct DirectChatFixtureView: View {
                 }
             }
             .disabled(busy)
-            .confirmationDialog("Envoyer ce message de recette ?", isPresented: $confirm, titleVisibility: .visible) {
-                if let session, let thread, let draft {
-                    Button("Confirmer l’envoi fictif") { submit(thread, draft, session: session) }
-                }
-                Button("Annuler", role: .cancel) {}
-            }
+
         }
     }
 
@@ -172,13 +176,32 @@ struct DirectChatFixtureView: View {
             }
             Button("Actualiser le fil") { resume(thread.id, session: session) }
         }
-        Section("Brouillon de recette") {
+    }
+
+    @ViewBuilder private func composer(_ thread: FixtureClient.Thread, session: FixtureClient.Session) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let draft {
                 Text(draft.text).accessibilityIdentifier("fixture.draft")
-                if pending == nil {
-                    Button("Effacer le brouillon", role: .destructive) { self.draft = nil }
+                if confirm {
+                    Text("Envoyer ce message de recette ?").font(.footnote)
+                    Button("Confirmer l’envoi fictif") {
+                        confirm = false
+                        submit(thread, draft, session: session)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("fixture.send.confirm")
+                    Button("Annuler") { confirm = false }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("fixture.send.cancel")
+                } else {
+                    Button(pending == nil ? "Envoyer" : "Réessayer le même envoi") { confirm = true }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("fixture.send.prepare")
+                    if pending == nil {
+                        Button("Effacer le brouillon", role: .destructive) { self.draft = nil }
+                            .buttonStyle(.bordered)
+                    }
                 }
-                Button(pending == nil ? "Envoyer" : "Réessayer le même envoi") { confirm = true }
             } else {
                 let choice: FixtureClient.Choice = if thread.card.kind == "sale" {
                     thread.own_side == "first" ? .availability : .available
@@ -186,8 +209,11 @@ struct DirectChatFixtureView: View {
                     thread.own_side == "first" ? .followUp : .reviewing
                 }
                 Button(choice.label) { draft = choice; note = nil }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("fixture.draft.shortcut")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func begin(_ kind: String, _ id: String, session: FixtureClient.Session) {
