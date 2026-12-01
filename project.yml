@@ -83,6 +83,8 @@ targets:
       path: ci/KutanaNativeCandidate-Info.plist
       properties:
         CKSharingSupported: true
+        KutanaDirectChatEnabled: true
+        KutanaSupabasePublishableKey: "sb_publishable_x-MshIA-X2hZ1fJJdjvtFw_dt-05xAI"
         CFBundleDisplayName: KUTANA
         CFBundleDevelopmentRegion: fr
         CFBundleLocalizations: [fr]

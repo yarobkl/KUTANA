@@ -20,7 +20,7 @@ export function createAppleLookup({container, environment, apiToken, fetcher=fet
     try {
       result=await fetcher(url,{method:"POST",
         body:JSON.stringify({records:[{recordName}],desiredKeys}),redirect:"error",signal:AbortSignal.timeout(6000),
-        headers:{"content-type":"text/plain","cache-control":"no-store"}});
+        headers:{"content-type":"text/plain","cache-control":"no-store","origin":"https://xwhjzftrzikgqweowtus.supabase.co"}});
     } catch { throw new Error("Apple lookup unavailable"); }
     if (!result.ok) throw new Error("Apple lookup unavailable");
     const json=await result.json();
