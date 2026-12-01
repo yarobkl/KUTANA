@@ -86,9 +86,11 @@ struct KutanaApplicationSenderSheet: View {
 
                     if !closedForAccount && invitation == nil {
                         if !confirmationUnavailable {
-                            Button(localPDF == nil ? "Choisir un CV" : "Remplacer le CV", action: selectFile)
-                            .disabled(busy)
-                            .accessibilityIdentifier("kutana-application-import-cv")
+                            if localPDF != nil {
+                                Button("Remplacer le CV", action: selectFile)
+                                    .disabled(busy)
+                                    .accessibilityIdentifier("kutana-application-import-cv")
+                            }
 
                             if localPDF != nil && canRetryRecruiter {
                                 Button("Revérifier le recruteur", action: retryRecruiter)
@@ -101,12 +103,9 @@ struct KutanaApplicationSenderSheet: View {
                     }
                 }
 
-                if let invitation, !closedForAccount {
+                if invitation != nil, !closedForAccount {
                     Section("Invitation privée") {
                         Text("Le CV a été enregistré dans un partage privé. KUTANA ne confirme ni l’envoi de l’invitation ni sa réception.")
-                        Button("Partager l’invitation privée") { beginSharing(invitation) }
-                            .disabled(busy)
-                            .accessibilityIdentifier("kutana-application-share")
                         Text("Choisis le canal du recruteur indiqué. Seul son compte iCloud autorisé peut ouvrir l’invitation.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -122,16 +121,29 @@ struct KutanaApplicationSenderSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !closedForAccount, localPDF != nil, invitation == nil, !confirmationUnavailable,
-                   review != nil || syntheticReady || busy {
-                    KutanaPrimaryActionButton("Envoyer ma candidature", symbol: "paperplane.fill") {
-                        confirmation = true
+                if let invitation, !closedForAccount {
+                    applicationFooter {
+                        KutanaPrimaryActionButton("Partager l’invitation privée", symbol: "square.and.arrow.up") {
+                            beginSharing(invitation)
+                        }
+                        .disabled(busy)
+                        .accessibilityIdentifier("kutana-application-share")
                     }
-                    .disabled(busy || (review == nil && !syntheticReady))
-                    .accessibilityIdentifier("kutana-application-confirm")
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(.bar)
+                } else if !closedForAccount, localPDF == nil, invitation == nil, !confirmationUnavailable {
+                    applicationFooter {
+                        KutanaPrimaryActionButton("Choisir un CV", symbol: "doc.badge.plus", action: selectFile)
+                            .disabled(busy)
+                            .accessibilityIdentifier("kutana-application-import-cv")
+                    }
+                } else if !closedForAccount, localPDF != nil, invitation == nil, !confirmationUnavailable,
+                   review != nil || syntheticReady || busy {
+                    applicationFooter {
+                        KutanaPrimaryActionButton("Envoyer ma candidature", symbol: "paperplane.fill") {
+                            confirmation = true
+                        }
+                        .disabled(busy || (review == nil && !syntheticReady))
+                        .accessibilityIdentifier("kutana-application-confirm")
+                    }
                 } else if pendingCheck != nil && !closedForAccount {
                     Button("Vérifier l’enregistrement", action: checkSavedCV)
                         .disabled(busy)
@@ -179,6 +191,13 @@ struct KutanaApplicationSenderSheet: View {
 
     @MainActor private var hasCurrentAppleSession: Bool {
         !expectedProfileKey.isEmpty && !closedForAccount && isCurrentAppleSession(expectedProfileKey)
+    }
+
+    private func applicationFooter<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(.bar)
     }
 
     @MainActor private func selectFile() {

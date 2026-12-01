@@ -297,14 +297,25 @@ final class KutanaNativePublicationUITests: XCTestCase {
     func testVerifiedPDFShowsProminentSendButtonAndRequiresIntent() {
         let app = launch(market: false, applicationFixture: true, applicationSend: true)
         tap(element("kutana-job-00000000-0000-4000-8000-000000000001", in: app), in: app, scroll: true)
-        openSheet(triggerID: "kutana-open-application", title: "Postuler", in: app, scroll: true)
+        let apply = app.buttons["kutana-open-application"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 8))
+        XCTAssertTrue(apply.isHittable, "Apply must be visible immediately, without scrolling the detail.")
+        XCTAssertGreaterThanOrEqual(apply.frame.height, 44)
+        captureApplication("fiche-postuler-visible", app)
+        openSheet(triggerID: "kutana-open-application", title: "Postuler", in: app)
         XCTAssertFalse(app.buttons["kutana-application-confirm"].exists)
-        tap(app.buttons["kutana-application-import-cv"], in: app)
+        let choose = app.buttons["kutana-application-import-cv"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 8))
+        XCTAssertTrue(choose.isHittable)
+        XCTAssertGreaterThanOrEqual(choose.frame.height, 44)
+        captureApplication("choisir-le-cv-visible", app)
+        tap(choose, in: app)
         let send = app.buttons["kutana-application-confirm"]
         XCTAssertTrue(send.waitForExistence(timeout: 8))
         XCTAssertTrue(send.label.contains("Envoyer ma candidature"))
         captureApplication("candidature-avec-cv", app)
         XCTAssertTrue(send.isHittable)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
         send.tap()
         let confirm = app.buttons["Préparer l’envoi privé"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 4))

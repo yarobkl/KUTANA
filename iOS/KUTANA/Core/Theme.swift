@@ -5,6 +5,8 @@ enum KutanaTheme {
     static let champagne = Color(red: 0.953, green: 0.867, blue: 0.722)
     static let copperLight = Color(red: 0.82, green: 0.624, blue: 0.404)
     static let copper = Color(red: 0.50, green: 0.31, blue: 0.18)
+    // Keep a white primary-action label legible in both modes; the general dark accent is champagne.
+    static let primaryActionTint = Color(red: 160.0 / 255, green: 102.0 / 255, blue: 67.0 / 255)
     static let copperDeep = Color(red: 0.36, green: 0.205, blue: 0.115)
     static let ink = Color(red: 0.154, green: 0.106, blue: 0.079)
     static let warmGradient = LinearGradient(

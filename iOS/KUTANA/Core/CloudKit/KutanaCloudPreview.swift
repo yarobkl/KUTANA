@@ -1529,25 +1529,6 @@ struct KutanaCloudPreview: View {
                         }
                     }
                 }
-                if ownerScope == nil, let nativeAction {
-                    Section {
-                        switch nativeAction {
-                        case .job:
-                            if case .job(let job) = nativeAction {
-                                KutanaJobApplyButton(allowsQuick: quickApplyEnabled || quickApplyFixture,
-                                    onCV: { Task { await openPrivateContact(nativeAction) } },
-                                    onQuick: { quickApplication(job) })
-                            }
-                            if !publicationAuthorized && !applicationPDFUITest {
-                                Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("kutana-application-sign-in-hint")
-                            }
-                        case .listing(let listing):
-                            listingSellerContact(listing)
-                        }
-                    }
-                }
                 #endif
                 if let contact {
                     Section {
@@ -1572,23 +1553,38 @@ struct KutanaCloudPreview: View {
             await verifyListingSeller(key)
         }
         #endif
-        .safeAreaInset(edge: .bottom) {
-            Button {
-                toggleBookmark(id: id, kind: kind, in: bookmarks)
-            } label: {
-                Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
-                      systemImage: bookmarked ? "heart.fill" : "heart")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Color.primary.opacity(0.10), in: Capsule())
-                    .contentShape(Capsule())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 4) {
+                HStack(alignment: .center, spacing: 10) {
+                    #if KUTANA_NATIVE_CANDIDATE
+                    if ownerScope == nil, let nativeAction {
+                        switch nativeAction {
+                        case .job(let job):
+                            KutanaJobApplyButton(allowsQuick: quickApplyEnabled || quickApplyFixture,
+                                onCV: { Task { await openPrivateContact(nativeAction) } },
+                                onQuick: { quickApplication(job) })
+                        case .listing(let listing):
+                            VStack(alignment: .leading, spacing: 4) {
+                                listingSellerContact(listing)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        detailFavoriteButton(id: id, kind: kind, bookmarks: bookmarks, bookmarked: bookmarked, compact: true)
+                    } else {
+                        detailFavoriteButton(id: id, kind: kind, bookmarks: bookmarks, bookmarked: bookmarked, compact: false)
+                    }
+                    #else
+                    detailFavoriteButton(id: id, kind: kind, bookmarks: bookmarks, bookmarked: bookmarked, compact: false)
+                    #endif
+                }
+                #if KUTANA_NATIVE_CANDIDATE
+                if ownerScope == nil, case .job? = nativeAction, !publicationAuthorized && !applicationPDFUITest {
+                    Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("kutana-application-sign-in-hint")
+                }
+                #endif
             }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: bookmarked)
-            .accessibilityIdentifier("kutana-save-favorite")
-            .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Ajoute cette fiche à tes favoris")
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
             .background(.bar)
@@ -1611,6 +1607,33 @@ struct KutanaCloudPreview: View {
 
     private func bookmarkIDs(_ stored: String) -> Set<String> {
         Set(stored.split(separator: ",").map(String.init))
+    }
+
+    private func detailFavoriteButton(id: UUID, kind: String, bookmarks: Binding<String>,
+                                      bookmarked: Bool, compact: Bool) -> some View {
+        Button {
+            toggleBookmark(id: id, kind: kind, in: bookmarks)
+        } label: {
+            Group {
+                if compact {
+                    Image(systemName: bookmarked ? "heart.fill" : "heart")
+                } else {
+                    Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
+                          systemImage: bookmarked ? "heart.fill" : "heart")
+                }
+            }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 48, maxWidth: compact ? 48 : .infinity, minHeight: 48)
+                .background(Color.primary.opacity(0.10), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: bookmarked)
+        .accessibilityLabel(bookmarked ? "Favori enregistré" : "Enregistrer en favori")
+        .accessibilityIdentifier("kutana-save-favorite")
+        .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Ajoute cette fiche à tes favoris")
     }
 
     private func filterMenu(_ name: String, selection: Binding<String?>, values: [String]) -> some View {

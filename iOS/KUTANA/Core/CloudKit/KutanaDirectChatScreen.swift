@@ -373,17 +373,20 @@ struct KutanaDirectChatScreen: View {
                     .disabled(pending != nil)
                     .accessibilityIdentifier("kutana-chat-compose")
                 Button {
-                        Task { await send() }
-                    } label: {
-                        Image(systemName: pending == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
-                            .font(.system(size: 30))
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                    .disabled(!canSend)
-                    .accessibilityLabel(pending == nil ? "Envoyer" : "Réessayer l’envoi")
-                    .accessibilityIdentifier("kutana-chat-send")
+                    Task { await send() }
+                } label: {
+                    Image(systemName: pending == nil ? "arrow.up" : "arrow.clockwise")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(canSend ? Color.white : Color.secondary)
+                        .frame(width: 38, height: 38)
+                        .background(canSend ? KutanaTheme.primaryActionTint : Color(uiColor: .tertiarySystemFill), in: Circle())
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel(pending == nil ? "Envoyer" : "Réessayer l’envoi")
+                .accessibilityIdentifier("kutana-chat-send")
             }
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
         }

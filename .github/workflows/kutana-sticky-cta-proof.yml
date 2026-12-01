@@ -1,0 +1,55 @@
+name: KUTANA sticky CTA iPhone proof
+on:
+  push:
+    branches: [qa/kutana-sticky-cta-20261201]
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    if: github.ref_name == 'qa/kutana-sticky-cta-20261201'
+    runs-on: macos-26
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Record synthetic iPhone paths (no signing, no deploy)
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          evidence="$RUNNER_TEMP/kutana-ios-cta"
+          mkdir -p "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/commit.txt"
+          xcrun simctl list devices booted > "$evidence/simulator.txt"
+          build=(xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA -destination "platform=iOS Simulator,id=$device"
+                    -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/kutana-cta-derive" CODE_SIGNING_ALLOWED=NO)
+          "${build[@]}" build-for-testing
+          record_path() {
+            local name="$1" test="$2" rc=0
+            xcrun simctl io "$device" recordVideo --codec=h264 --mask=ignored "$evidence/$name.mp4" > "$evidence/$name.record.log" 2>&1 &
+            local recorder=$!
+            sleep 2
+            "${build[@]}" -resultBundlePath "$RUNNER_TEMP/$name.xcresult" "-only-testing:$test" test-without-building || rc=$?
+            kill -INT "$recorder" 2>/dev/null || true
+            wait "$recorder" || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$name.xcresult" --output-path "$evidence/$name" || true
+            test -s "$evidence/$name.mp4" || return 92
+            return "$rc"
+          }
+          fail=0
+          record_path candidature KUTANANativeProfileUITests/KutanaNativePublicationUITests/testVerifiedPDFShowsProminentSendButtonAndRequiresIntent || fail=1
+          record_path annonce-messagerie KUTANANativeProfileUITests/KutanaNativeConversationOpeningUITests/testVisibleButtonOpensComposerWhileNetworkIsUnavailable || fail=1
+          exit "$fail"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kutana-sticky-cta-iphone-simulator
+          path: ${{ runner.temp }}/kutana-ios-cta
+          if-no-files-found: warn

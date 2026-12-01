@@ -15,9 +15,13 @@ struct KutanaPrimaryActionButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.body.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, minHeight: 48)
         }
         .buttonStyle(.borderedProminent)
+        .tint(KutanaTheme.primaryActionTint)
     }
 }
 
