@@ -1,6 +1,5 @@
 import CloudKit
 import SwiftUI
-import UIKit
 
 /// Root supplies an account-scoped local thread and a verified contact. An
 /// anonymous listing identifier is not a CloudKit recipient and must never
@@ -23,7 +22,6 @@ struct KutanaPrivateConversationView: View {
     let incoming: IncomingPointer? // already associated with this exact local thread
     let containerIdentifier: String
     let hasExistingOutgoing: Bool
-    let onOutgoingPrepared: (UUID) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var receipt: KutanaOutgoingConversationInvitation.Receipt?
@@ -31,26 +29,21 @@ struct KutanaPrivateConversationView: View {
     @State private var rows: [KutanaConversationPair.Entry] = []
     @State private var draft = ""
     @State private var pendingSend: KutanaPrivateConversationWrite.Review?
-    @State private var askingForInvitation = false
     @State private var askingToSend = false
     @State private var busy = false
     @State private var linked = false
-    @State private var contactChecked = false
-    @State private var handoff: PrivateHandoff?
     @State private var note: String?
     @State private var failure: String?
 
     init(account: CKRecord.ID, recipient: Recipient?, outgoingOperationID: UUID,
          incoming: IncomingPointer?, hasExistingOutgoing: Bool = false,
-         containerIdentifier: String = KutanaCloudCatalogue.identifier,
-         onOutgoingPrepared: @escaping (UUID) -> Void = { _ in }) {
+         containerIdentifier: String = KutanaCloudCatalogue.identifier) {
         self.account = account
         self.recipient = recipient
         self.outgoingOperationID = outgoingOperationID
         self.incoming = incoming
         self.containerIdentifier = containerIdentifier
         self.hasExistingOutgoing = hasExistingOutgoing
-        self.onOutgoingPrepared = onOutgoingPrepared
     }
 
     private var router: KutanaPrivateConversationRoute { .init(containerIdentifier: containerIdentifier) }
@@ -59,33 +52,10 @@ struct KutanaPrivateConversationView: View {
 
     var body: some View {
         List {
-            if let recipient {
-                Section("Invitation iCloud privée") {
-                    Text("Seul le compte iCloud de ce contact peut ouvrir l’invitation.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let receipt, scenePhase == .active, contactChecked {
-                        Button("Partager l’invitation privée", systemImage: "square.and.arrow.up") {
-                            Task { await share() }
-                        }
-                        .disabled(busy)
-                        Text("Choisis \(recipient.displayName) dans Messages ou Mail. KUTANA n’envoie rien à ta place.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        if !receipt.peerHasAccepted {
-                            Text("iCloud n’a pas encore confirmé l’acceptation de l’invitation.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        } else if !linked {
-                            Text("Pour discuter dans les deux sens, associe l’invitation de retour à cette conversation.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Button("Préparer l’invitation privée") { askingForInvitation = true }
-                            .disabled(busy || scenePhase != .active)
-                    }
-                }
-            } else {
+            if !linked && !busy {
                 Section {
-                    Text("Connecte d’abord cette conversation à un contact iCloud vérifié. Une annonce publique ne suffit pas à identifier le destinataire.")
-                        .font(.footnote)
+                    Text("Cette conversation ne peut pas encore être ouverte.")
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -130,17 +100,10 @@ struct KutanaPrivateConversationView: View {
             Button("Actualiser", systemImage: "arrow.clockwise") { Task { await refresh() } }
                 .disabled(busy || (receipt == nil && !hasExistingOutgoing) || scenePhase != .active)
         }
-        .confirmationDialog("Créer une invitation privée ?", isPresented: $askingForInvitation,
-                            titleVisibility: .visible) {
-            Button("Préparer l’invitation") { Task { await prepare() } }
-        } message: {
-            Text("L’accès sera réservé à \(recipient?.displayName ?? "ce contact"). Aucun message ne sera envoyé.")
-        }
         .confirmationDialog("Envoyer à \(recipient?.displayName ?? "ce contact") ?", isPresented: $askingToSend,
                             titleVisibility: .visible) {
             Button("Envoyer le message") { Task { await send() } }
         } message: { Text(draft) }
-        .sheet(item: $handoff) { item in KutanaPrivateLinkActivityView(url: item.url) }
         .task { await refresh() }
         .refreshable { await refresh() }
         .onChange(of: incoming) { _, _ in
@@ -153,30 +116,9 @@ struct KutanaPrivateConversationView: View {
             if phase == .active {
                 Task { await refresh() }
             } else {
-                handoff = nil
                 rows = []
                 linked = false
-                contactChecked = false
             }
-        }
-    }
-
-    private func prepare() async {
-        guard !busy, scenePhase == .active, let recipient else { return }
-        busy = true
-        failure = nil
-        note = nil
-        defer { busy = false }
-        do {
-            let opened = try await inviter.prepare(operationID: outgoingOperationID,
-                                                   expectedAccount: account, verifiedPeer: recipient.id, confirmed: true)
-            receipt = opened
-            onOutgoingPrepared(outgoingOperationID)
-            try await load(opened, recipient: recipient)
-        } catch {
-            hideMessages()
-            contactChecked = false
-            failure = "Impossible de préparer ou de vérifier l’invitation privée. Réessaie avec le même compte iCloud."
         }
     }
 
@@ -193,31 +135,7 @@ struct KutanaPrivateConversationView: View {
             try await load(opened, recipient: recipient)
         } catch {
             hideMessages()
-            contactChecked = false
             failure = "Impossible de vérifier la conversation privée. Aucun accès n’a été confirmé."
-        }
-    }
-
-    private struct PrivateHandoff: Identifiable {
-        let id = UUID()
-        let url: URL
-    }
-
-    private func share() async {
-        guard !busy, scenePhase == .active, let recipient, receipt != nil else { return }
-        busy = true
-        failure = nil
-        defer { busy = false }
-        do {
-            let opened = try await inviter.reopen(operationID: outgoingOperationID,
-                                                  expectedAccount: account, verifiedPeer: recipient.id)
-            guard scenePhase == .active else { return }
-            receipt = opened
-            handoff = PrivateHandoff(url: opened.privateInvitationURL)
-        } catch {
-            hideMessages()
-            contactChecked = false
-            failure = "Le lien privé n’a pas été vérifié. Rien n’a été partagé."
         }
     }
 
@@ -225,7 +143,6 @@ struct KutanaPrivateConversationView: View {
         guard try await router.currentAccount() == account else {
             throw KutanaPrivateConversationRoute.Rejection.wrongAccount
         }
-        contactChecked = scenePhase == .active
         guard opened.peerHasAccepted, let pointer = incoming else { hideMessages(); return }
         let received = try await router.openIncoming(rootID: pointer.rootID, shareID: pointer.shareID,
                                                      expectedAccount: account, expectedSender: recipient.id)
@@ -277,61 +194,5 @@ struct KutanaPrivateConversationView: View {
         rows = []
         pair = nil
         linked = false
-    }
-}
-
-/// Deliberately has no completion handler: displaying/dismissing the activity
-/// sheet does not establish that an invitation reached its recipient.
-private struct KutanaPrivateLinkActivityView: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
-    }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
-/// Display this only for native CKShare.Metadata received from iOS. Root owns
-/// consent presentation, actual thread selection and account-scoped storage.
-@MainActor
-struct KutanaPrivateInvitationReviewView: View {
-    let metadata: CKShare.Metadata
-    let account: CKRecord.ID
-    let existingRecipient: KutanaPrivateConversationView.Recipient?
-    let containerIdentifier: String
-    let onAccepted: (KutanaPrivateConversationView.IncomingPointer, CKRecord.ID) -> Void
-
-    @State private var busy = false
-    @State private var failure: String?
-
-    var body: some View {
-        Form {
-            Section("Invitation privée") {
-                if let existingRecipient {
-                    Text("Une invitation attend ta confirmation pour la conversation avec \(existingRecipient.displayName).")
-                } else {
-                    Text("N’accepte que si tu reconnais le contact qui t’a envoyé le lien. Accepter te donne accès en lecture ; aucun message ni lien de retour ne sera envoyé.")
-                }
-                Button("Accepter l’invitation") { Task { await accept() } }
-                    .disabled(busy)
-                if busy { ProgressView() }
-                if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
-            }
-        }
-        .navigationTitle("Invitation iCloud")
-    }
-
-    private func accept() async {
-        guard !busy else { return }
-        busy = true
-        failure = nil
-        defer { busy = false }
-        let router = KutanaPrivateConversationRoute(containerIdentifier: containerIdentifier)
-        do {
-            let stream = try await router.accept(metadata, expectedAccount: account,
-                                                 expectedSender: existingRecipient?.id, confirmed: true)
-            onAccepted(.init(rootID: stream.rootID, shareID: metadata.share.recordID), stream.senderID)
-        } catch {
-            failure = "Cette invitation n’a pas pu être vérifiée. Vérifie que tu utilises le compte iCloud invité."
-        }
     }
 }

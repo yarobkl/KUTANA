@@ -45,7 +45,7 @@ struct KutanaCloudPreview: View {
         enum Content {
             case application(JobRecord, String)
             case chat(UUID, CKRecord.ID)
-            case invitation(KutanaNativeShareInbox.Invitation, CKRecord.ID, String)
+            case receivedCV(KutanaNativeShareInbox.Invitation, String)
         }
         let id = UUID()
         let content: Content
@@ -518,16 +518,16 @@ struct KutanaCloudPreview: View {
                 }
                 if appleSession.state == .signedIn {
                     Section("Échanges privés") {
-                        ForEach(shareInbox.invitations) { invitation in
-                            Button(invitation.isApplication ? "Ouvrir une candidature reçue" : "Examiner une invitation privée") {
+                        ForEach(shareInbox.invitations.filter(\.isApplication)) { invitation in
+                            Button("Ouvrir une candidature reçue") {
                                 Task { await openPrivateInbox(invitation) }
                             }
                         }
                         ForEach(threads.threads) { thread in
                             Button("Conversation privée") { Task { await openPrivateInbox(threadID: thread.id) } }
                         }
-                        if shareInbox.invitations.isEmpty && threads.threads.isEmpty {
-                            Text("Les invitations iCloud ouvertes depuis un lien apparaissent ici.").foregroundStyle(.secondary)
+                        if !shareInbox.invitations.contains(where: \.isApplication) && threads.threads.isEmpty {
+                            Text("Aucun échange pour le moment.").foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -981,7 +981,8 @@ struct KutanaCloudPreview: View {
         }
         threads.load(profileKey: key, account: account)
         if let invitation {
-            privateSheet = .init(content: .invitation(invitation, account, key))
+            guard invitation.isApplication else { return }
+            privateSheet = .init(content: .receivedCV(invitation, key))
         } else if let threadID, threads.threads.contains(where: { $0.id == threadID }) {
             privateSheet = .init(content: .chat(threadID, account))
         }
@@ -1005,29 +1006,15 @@ struct KutanaCloudPreview: View {
                     KutanaPrivateConversationView(account: account,
                         recipient: .init(id: thread.peer.id, displayName: "Contact vérifié"),
                         outgoingOperationID: id, incoming: thread.incoming,
-                        hasExistingOutgoing: thread.outgoingPrepared,
-                        onOutgoingPrepared: { threads.prepared($0) })
+                        hasExistingOutgoing: thread.outgoingPrepared)
                     .id(thread.id)
                 } else {
                     Text("Conversation privée indisponible.")
                 }
             }
-        case .invitation(let invite, let account, let key):
+        case .receivedCV(let invite, let key):
             NavigationStack {
-                if invite.isApplication {
-                    KutanaReceivedCVSheet(metadata: invite.metadata, stillSignedIn: { signedIn(as: key) })
-                } else {
-                    KutanaPrivateInvitationReviewView(metadata: invite.metadata, account: account,
-                        existingRecipient: nil, containerIdentifier: KutanaCloudCatalogue.identifier) { pointer, peer in
-                        guard signedIn(as: key), let id = threads.attach(pointer, from: peer) else {
-                            privateSheet = nil
-                            privateError = "Cette invitation ne correspond pas à la conversation déjà associée."
-                            return
-                        }
-                        shareInbox.remove(invite.id)
-                        privateSheet = .init(content: .chat(id, account))
-                    }
-                }
+                KutanaReceivedCVSheet(metadata: invite.metadata, stillSignedIn: { signedIn(as: key) })
             }
         }
     }
