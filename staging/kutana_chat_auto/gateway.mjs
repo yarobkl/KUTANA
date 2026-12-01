@@ -130,6 +130,22 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
       }
       if(!secret)return response(401,{error:"bad_session"});
       const opts={p_digest:await digest(secret),p_action:input.action};
+      if(input.action==="alerts"){
+        const op=input.operation;
+        if(!["list","open"].includes(op) || (op==="open"?!uuid(input.reference):input.reference!==undefined) ||
+           Object.keys(input).some(k=>!["action","operation","reference"].includes(k)))
+          return response(400,{error:"invalid_request"});
+        const result=await rpc("kutana_alert_access",{p_digest:opts.p_digest,p_action:op,
+          p_id:input.reference??null});
+        if(op==="open" && result?.kind==="quick_application"){
+          try {
+            const job=await apple.publication(result.destination,"job");
+            if(job?.title)
+              result.title=job.title;
+          } catch { /* archived or offline catalogue: keep the exact private applicant record */ }
+        }
+        return response(200,result);
+      }
       if(input.action==="chat_profile"){
         const operation=input.operation;
         if(!["self","save","hide","listing","thread"].includes(operation))return response(400,{error:"invalid_request"});
