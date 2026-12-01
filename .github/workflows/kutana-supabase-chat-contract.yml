@@ -35,4 +35,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: xcrun swiftc -typecheck -warnings-as-errors staging/kutana_supabase_chat/KutanaSupabaseChatTransport.swift
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: |
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

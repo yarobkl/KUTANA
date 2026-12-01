@@ -29,6 +29,7 @@ struct KutanaCloudPreview: View {
     @StateObject private var threads = KutanaNativeThreadStore()
     @ObservedObject private var shareInbox = KutanaNativeShareInbox.shared
     @State private var privateSheet: NativePrivateSheet?
+    @State private var directChat: KutanaDirectChatSession?
     @State private var jobPublisher: JobPublisher?
     private struct JobPublisher: Identifiable { let id: String }
     private struct ListingSellerKey: Hashable {
@@ -46,6 +47,7 @@ struct KutanaCloudPreview: View {
             case application(JobRecord, String)
             case chat(UUID, CKRecord.ID)
             case receivedCV(KutanaNativeShareInbox.Invitation, String)
+            case directChat(ListingRecord?, String)
         }
         let id = UUID()
         let content: Content
@@ -247,10 +249,12 @@ struct KutanaCloudPreview: View {
         }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
+                directChat?.clear(profileKey: nil); directChat = nil
                 shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+            directChat?.clear(profileKey: appleSession.profileKey); directChat = nil
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
@@ -518,6 +522,12 @@ struct KutanaCloudPreview: View {
                 }
                 if appleSession.state == .signedIn {
                     Section("Échanges privés") {
+                        if directChatEnabled, let key = appleSession.profileKey {
+                            Button("Messages", systemImage: "bubble.left.and.bubble.right") {
+                                showDirectChat(listing: nil, profileKey: key)
+                            }
+                            .accessibilityIdentifier("kutana-open-direct-inbox")
+                        }
                         ForEach(shareInbox.invitations.filter(\.isApplication)) { invitation in
                             Button("Ouvrir une candidature reçue") {
                                 Task { await openPrivateInbox(invitation) }
@@ -960,6 +970,10 @@ struct KutanaCloudPreview: View {
                     sellerChecks[seller] = .ownListing
                     return
                 }
+                if directChatEnabled {
+                    showDirectChat(listing: listing, profileKey: key)
+                    return
+                }
                 threads.load(profileKey: key, account: context.account)
                 guard let id = threads.open(peer: context.creator) else {
                     privateError = "Cette conversation privée n’a pas pu être enregistrée."
@@ -992,6 +1006,27 @@ struct KutanaCloudPreview: View {
         appleSession.state == .signedIn && appleSession.profileKey == key
     }
 
+    private var directChatEnabled: Bool {
+        !publishingTest &&
+        (Bundle.main.object(forInfoDictionaryKey: "KutanaDirectChatEnabled") as? Bool == true) &&
+        directChatKey != nil
+    }
+
+    private var directChatKey: String? {
+        guard let key = Bundle.main.object(forInfoDictionaryKey: "KutanaSupabasePublishableKey") as? String,
+              key.hasPrefix("sb_publishable_") else { return nil }
+        return key
+    }
+
+    @MainActor private func showDirectChat(listing: ListingRecord?, profileKey: String) {
+        guard directChatEnabled, signedIn(as: profileKey), let key = directChatKey else { return }
+        if directChat == nil, let transport = try? KutanaSupabaseChatTransport(publishableKey: key) {
+            directChat = KutanaDirectChatSession(transport: transport)
+        }
+        guard directChat != nil else { return }
+        privateSheet = .init(content: .directChat(listing, profileKey))
+    }
+
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
         case .application(let job, let key):
@@ -1011,6 +1046,11 @@ struct KutanaCloudPreview: View {
                 } else {
                     Text("Conversation privée indisponible.")
                 }
+            }
+        case .directChat(let listing, let key):
+            if let directChat {
+                KutanaDirectChatScreen(listing: listing.map { .init(id: $0.id, title: $0.title) },
+                    profileKey: key, isCurrentProfile: { signedIn(as: key) }, identity: directChat)
             }
         case .receivedCV(let invite, let key):
             NavigationStack {
