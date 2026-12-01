@@ -122,12 +122,9 @@ struct KutanaApplicationSenderSheet: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !closedForAccount, localPDF != nil, invitation == nil, !confirmationUnavailable,
                    review != nil || syntheticReady || busy {
-                    Button { confirmation = true } label: {
-                        Label("Envoyer ma candidature", systemImage: "paperplane.fill")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
+                    KutanaPrimaryActionButton("Envoyer ma candidature", symbol: "paperplane.fill") {
+                        confirmation = true
                     }
-                    .buttonStyle(.borderedProminent)
                     .disabled(busy || (review == nil && !syntheticReady))
                     .accessibilityIdentifier("kutana-application-confirm")
                     .padding(.horizontal, 20)

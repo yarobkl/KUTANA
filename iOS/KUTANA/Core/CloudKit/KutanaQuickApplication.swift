@@ -47,13 +47,8 @@ struct KutanaQuickApplication: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if names.count == 2, !sent {
-                    Button(action: submit) {
-                        Label(busy ? "Envoi en cours…" : "Envoyer ma candidature",
-                              systemImage: busy ? "hourglass" : "paperplane.fill")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.borderedProminent)
+                    KutanaPrimaryActionButton(busy ? "Envoi en cours…" : "Envoyer ma candidature",
+                                              symbol: busy ? "hourglass" : "paperplane.fill", action: submit)
                     .disabled(Self.normalizedPhone(phone) == nil || busy || !isCurrent())
                     .accessibilityIdentifier("kutana-quick-send")
                     .padding(.horizontal, 20)

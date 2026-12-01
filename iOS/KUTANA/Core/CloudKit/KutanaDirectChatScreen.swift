@@ -143,6 +143,16 @@ struct KutanaDirectChatScreen: View {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { introVisible = true }
                         }
                     }
+                    if listing != nil && messages.isEmpty && pending == nil && draft.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            suggestion("Bonjour, cet article est toujours disponible ?", id: "availability")
+                            suggestion("Bonjour, ton prix est-il négociable ?", id: "price")
+                            suggestion("Bonjour, où peut-on se retrouver pour la remise ?", id: "pickup")
+                            suggestion("Bonjour, pourrais-tu m’envoyer d’autres photos ?", id: "photos")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 12)
+                    }
                     if session != nil {
                         ForEach(messages) { note in
                             VStack(alignment: .trailing, spacing: 3) {
@@ -191,6 +201,19 @@ struct KutanaDirectChatScreen: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             composer()
         }
+    }
+
+    private func suggestion(_ message: String, id: String) -> some View {
+        Button {
+            guard active, !busy, pending == nil, draft.isEmpty else { return }
+            draft = message
+            composing = true
+        } label: {
+            Text(message).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("kutana-chat-suggestion-" + id)
     }
 
     private func bubble(_ text: String, mine: Bool) -> some View {

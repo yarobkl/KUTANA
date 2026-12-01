@@ -316,12 +316,16 @@ final class KutanaNativePublicationUITests: XCTestCase {
     func testQuickApplicationUsesProfileAndRequiresPhoneWithoutCV() {
         let app = launch(market: false, applicationFixture: true, quickApply: true)
         tap(element("kutana-job-00000000-0000-4000-8000-000000000001", in: app), in: app, scroll: true)
-        openSheet(triggerID: "kutana-quick-application", title: "Candidature rapide", in: app, scroll: true)
+        tap(app.buttons["kutana-open-application"], in: app, scroll: true)
+        let option = app.buttons["Candidature rapide"]
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        option.tap()
+        let phone = app.textFields["kutana-quick-phone"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["Camille Exemple"].exists)
         XCTAssertFalse(app.buttons["kutana-application-import-cv"].exists)
         let send = app.buttons["kutana-quick-send"]
         XCTAssertFalse(send.isEnabled)
-        let phone = app.textFields["kutana-quick-phone"]
         phone.tap()
         phone.typeText("99999999")
         XCTAssertTrue(send.isEnabled)

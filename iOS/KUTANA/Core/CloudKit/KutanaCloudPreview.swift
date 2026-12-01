@@ -969,7 +969,7 @@ struct KutanaCloudPreview: View {
     }
 
     private func listingContactButton(_ action: NativeDetailAction) -> some View {
-        Button {
+        KutanaPrimaryActionButton("Discuter avec le vendeur", symbol: "bubble.left.and.bubble.right.fill") {
             if (directChatEnabled || chatLatencyFixture), case .listing(let listing) = action {
                 if let profile = appleSession.profileKey, signedIn(as: profile) {
                     if case .some(.ownListing) = sellerChecks[.init(listing: listing.id, profile: profile)] { return }
@@ -981,12 +981,7 @@ struct KutanaCloudPreview: View {
                 }
             }
             Task { await openPrivateContact(action) }
-        } label: {
-            Label("Discuter avec le vendeur", systemImage: "bubble.left.and.bubble.right.fill")
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .buttonStyle(.borderedProminent)
         .accessibilityIdentifier("kutana-contact-listing-seller")
     }
 
@@ -1243,25 +1238,10 @@ struct KutanaCloudPreview: View {
                     Section {
                         switch nativeAction {
                         case .job:
-                            VStack(spacing: 10) {
-                                Button {
-                                    Task { await openPrivateContact(nativeAction) }
-                                } label: {
-                                    Label("Postuler avec un CV", systemImage: "doc.badge.plus")
-                                        .font(.body.weight(.semibold))
-                                        .frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .accessibilityIdentifier("kutana-open-application")
-                                if case .job(let job) = nativeAction, quickApplyEnabled || quickApplyFixture {
-                                    Button { quickApplication(job) } label: {
-                                        Label("Candidature rapide", systemImage: "bolt")
-                                            .font(.body.weight(.semibold))
-                                            .frame(maxWidth: .infinity, minHeight: 44)
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .accessibilityIdentifier("kutana-quick-application")
-                                }
+                            if case .job(let job) = nativeAction {
+                                KutanaJobApplyButton(allowsQuick: quickApplyEnabled || quickApplyFixture,
+                                    onCV: { Task { await openPrivateContact(nativeAction) } },
+                                    onQuick: { quickApplication(job) })
                             }
                             if !publicationAuthorized && !applicationPDFUITest {
                                 Text("Connecte-toi avec Apple pour joindre ton CV en privé.")

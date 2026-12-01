@@ -45,4 +45,5 @@ jobs:
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testVerifiedPDFShowsProminentSendButtonAndRequiresIntent \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testSyntheticPDFStaysLocallyVerifiedWhenApplyingToOwnOfferIsBlocked \
             -only-testing:KUTANANativeProfileUITests/KutanaNativePublicationUITests/testQuickApplicationUsesProfileAndRequiresPhoneWithoutCV \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeConversationOpeningUITests \
             CODE_SIGNING_ALLOWED=NO test
