@@ -895,7 +895,13 @@ struct KutanaCloudPreview: View {
 
     @ViewBuilder private func listingSellerContact(_ listing: ListingRecord) -> some View {
         let action = NativeDetailAction.listing(listing)
-        if let key = sellerKey(for: action) {
+        if directChatEnabled, let key = sellerKey(for: action) {
+            if case .some(.ownListing) = sellerChecks[key] {
+                ownListingNotice
+            } else {
+                listingContactButton(action)
+            }
+        } else if let key = sellerKey(for: action) {
             switch sellerChecks[key] {
             case nil:
                 ProgressView("Vérification du vendeur…")
@@ -933,7 +939,7 @@ struct KutanaCloudPreview: View {
         Button {
             Task { await openPrivateContact(action) }
         } label: {
-            Label("Contacter le vendeur", systemImage: "bubble.left")
+            Label(directChatEnabled ? "Discuter" : "Contacter le vendeur", systemImage: "bubble.left")
         }
         .accessibilityIdentifier("kutana-contact-listing-seller")
     }
@@ -963,15 +969,18 @@ struct KutanaCloudPreview: View {
             privateSheet = .init(content: .application(offer, key))
         case .listing(let listing):
             let seller = ListingSellerKey(listing: listing.id, profile: key)
+            if directChatEnabled {
+                if case .some(.ownListing) = sellerChecks[seller] { return }
+                // Opening a local composer grants no access. The server verifies
+                // the listing and the sender before it permits any message.
+                showDirectChat(listing: listing, profileKey: key)
+                return
+            }
             do {
                 // A verified row is only a UI hint: revalidate before opening any conversation.
                 let context = try await sellerContext(seller)
                 if KutanaCatalogueRecipient.isCurrentAccount(context.creator, account: context.account) {
                     sellerChecks[seller] = .ownListing
-                    return
-                }
-                if directChatEnabled {
-                    showDirectChat(listing: listing, profileKey: key)
                     return
                 }
                 threads.load(profileKey: key, account: context.account)
