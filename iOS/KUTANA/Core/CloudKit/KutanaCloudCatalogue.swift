@@ -6,7 +6,7 @@ import Foundation
 actor KutanaCloudCatalogue {
     static let identifier = "iCloud.fr.yaroconsulting.kutana"
     private let database: CKDatabase
-    private let covers = KutanaPublicListingCoverCache()
+    private nonisolated let covers = KutanaPublicListingCoverCache()
 
     init(database: CKDatabase = CKContainer(identifier: KutanaCloudCatalogue.identifier).publicCloudDatabase) {
         self.database = database
@@ -119,13 +119,17 @@ actor KutanaCloudCatalogue {
         return try KutanaCloudListingMedia.readGallery(from: record)
     }
 
+    nonisolated func readyListingCover(id: UUID) -> Data? {
+        covers.peek(id)
+    }
+
     func listingCover(id: UUID) async throws -> Data? {
         try await covers.read(id) { [self] in try await loadListingCover(id) }
     }
 
     /// Placeholder for a gallery already in flight; this never starts a thumbnail request.
     func cachedListingCover(id: UUID) async -> Data? {
-        await covers.peek(id)
+        covers.peek(id)
     }
 
     /// Schedules only the leading rows, never waits for a photo before showing text.
@@ -195,8 +199,19 @@ actor KutanaPublicListingCoverCache {
         let task: Task<Payload?, Error>
     }
 
-    private let clock: @Sendable () -> Date
-    private var rows: [UUID: Entry] = [:]
+    // Short, memory-only critical section shared with the first SwiftUI render.
+    // CloudKit access and in-flight request handling remain asynchronous.
+    private final class ReadyRows: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [UUID: Entry] = [:]
+
+        func update<T>(_ change: (inout [UUID: Entry]) -> T) -> T {
+            lock.withLock { change(&entries) }
+        }
+    }
+
+    private nonisolated let clock: @Sendable () -> Date
+    private nonisolated let rows = ReadyRows()
     private var active: [UUID: Flight] = [:]
     private static let leadingLimit = 4
     private static let maximumConcurrent = 8
@@ -205,7 +220,7 @@ actor KutanaPublicListingCoverCache {
 
     init(clock: @escaping @Sendable () -> Date = { .now }) { self.clock = clock }
 
-    func peek(_ id: UUID) -> Data? { hit(id)?.payload.bytes }
+    nonisolated func peek(_ id: UUID) -> Data? { hit(id)?.payload.bytes }
 
     func read(_ id: UUID, using fetch: @escaping @Sendable () async throws -> Payload?) async throws -> Data? {
         try Task.checkCancellation()
@@ -229,13 +244,15 @@ actor KutanaPublicListingCoverCache {
         }
     }
 
-    private func hit(_ id: UUID) -> Entry? {
+    private nonisolated func hit(_ id: UUID) -> Entry? {
         let now = clock()
-        guard var entry = rows[id] else { return nil }
-        guard entry.validUntil > now else { rows[id] = nil; return nil }
-        entry.lastAccess = now
-        rows[id] = entry
-        return entry
+        return rows.update { entries in
+            guard var entry = entries[id] else { return nil }
+            guard entry.validUntil > now else { entries[id] = nil; return nil }
+            entry.lastAccess = now
+            entries[id] = entry
+            return entry
+        }
     }
 
     private func start(_ id: UUID, using fetch: @escaping @Sendable () async throws -> Payload?) -> Flight {
@@ -261,11 +278,13 @@ actor KutanaPublicListingCoverCache {
         let now = clock()
         guard let payload, payload.expiresAt > now, (payload.bytes?.count ?? 0) <= 180_000 else { return }
         let ttl: TimeInterval = payload.bytes == nil ? 20 : 90
-        rows = rows.filter { $0.value.validUntil > now }
-        rows[id] = Entry(payload: payload, validUntil: min(payload.expiresAt, now.addingTimeInterval(ttl)), lastAccess: now)
-        while rows.count > Self.maximumEntries || rows.values.reduce(0, { $0 + ($1.payload.bytes?.count ?? 0) }) > Self.maximumBytes {
-            guard let oldest = rows.min(by: { $0.value.lastAccess < $1.value.lastAccess })?.key else { break }
-            rows[oldest] = nil
+        rows.update { entries in
+            entries = entries.filter { $0.value.validUntil > now }
+            entries[id] = Entry(payload: payload, validUntil: min(payload.expiresAt, now.addingTimeInterval(ttl)), lastAccess: now)
+            while entries.count > Self.maximumEntries || entries.values.reduce(0, { $0 + ($1.payload.bytes?.count ?? 0) }) > Self.maximumBytes {
+                guard let oldest = entries.min(by: { $0.value.lastAccess < $1.value.lastAccess })?.key else { break }
+                entries[oldest] = nil
+            }
         }
     }
 }

@@ -14,7 +14,10 @@ struct KutanaListingCover: View {
             RoundedRectangle(cornerRadius: market ? 14 : 10).fill(Color.primary.opacity(0.07))
             if let loaded, loaded.id == id {
                 Image(uiImage: loaded.image).resizable().scaledToFill()
-            } else {
+            } else if let id, let bytes = catalogue?.readyListingCover(id: id),
+                      let image = UIImage(data: bytes) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if id == nil {
                 Image(systemName: icon)
                     .font(market ? .title3.weight(.medium) : .body.weight(.medium))
                     .foregroundStyle(market ? Color.primary : Color.secondary)
