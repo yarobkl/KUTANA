@@ -13,10 +13,12 @@ struct KutanaDirectChatScreen: View {
     let profileKey: String
     let isCurrentProfile: () -> Bool
     @ObservedObject var identity: KutanaDirectChatSession
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
     @State private var activeThread: UUID?
     @State private var threads: [Transport.Thread] = []
     @State private var messages: [Transport.Message] = []
+    @FocusState private var composing: Bool
     @State private var draft = ""
     @State private var pending: (id: UUID, body: String)?
     @State private var busy = false
@@ -26,26 +28,28 @@ struct KutanaDirectChatScreen: View {
     private var conversation: Bool { activeThread != nil || listing != nil }
     var body: some View {
         NavigationStack {
-            List {
-                if active {
-                    if let session = identity.session {
-                        if conversation { chat(session) } else { inbox }
-                    } else if identity.working {
-                        ProgressView("Connexion…")
-                    } else {
-                        SignInWithAppleButton(.continue, onRequest: identity.configure) { result in
-                            Task { await identity.complete(result, profileKey: profileKey) }
-                        }.frame(height: 48)
+            Group {
+                if active, conversation {
+                    conversationView(identity.session)
+                } else {
+                    List {
+                        if active {
+                            if identity.session != nil { inbox } else { activation }
+                            if let message = error ?? identity.error {
+                                Text(message).foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                    if let message = error ?? identity.error {
-                        Text(message).foregroundStyle(.secondary)
-                    }
-                    if busy { ProgressView() }
+                    .refreshable { await load() }
                 }
             }
             .navigationTitle(listing?.title ?? (activeThread == nil ? "Messages" : "Conversation"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Fermer", systemImage: "xmark.circle.fill") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
                 if listing == nil && activeThread != nil {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Messages") {
@@ -58,7 +62,6 @@ struct KutanaDirectChatScreen: View {
                     }
                 }
             }
-            .refreshable { await load() }
             .task(id: lifecycle == .active ? profileKey : nil) {
                 guard active else { return }
                 await identity.restore(profileKey: profileKey)
@@ -94,24 +97,123 @@ struct KutanaDirectChatScreen: View {
         }
     }
 
-    private func chat(_ session: Transport.Session) -> some View {
-        Group {
-            ForEach(messages) { message in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(message.senderId == session.user.id ? "Moi" : "Contact")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(message.body).textSelection(.enabled)
+    private var activation: some View {
+        VStack(spacing: 12) {
+            if identity.working {
+                ProgressView("Activation de Messages…")
+            } else {
+                Text("Active Messages avec ton compte Apple pour écrire.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                SignInWithAppleButton(.continue, onRequest: identity.configure) { result in
+                    Task { await identity.complete(result, profileKey: profileKey) }
                 }
-            }
-            Section {
-                TextField("Écrire un message", text: $draft, axis: .vertical)
-                    .disabled(pending != nil).lineLimit(1...4)
-                Button(pending == nil ? "Envoyer" : "Réessayer l’envoi", systemImage: "arrow.up.circle.fill") {
-                    Task { await send() }
-                }
-                .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .frame(maxWidth: 280)
+                .frame(height: 48)
             }
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func conversationView(_ session: Transport.Session?) -> some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing: 9) {
+                    if session == nil {
+                        activation.padding(.top, 44)
+                        if let issue = identity.error {
+                            Text(issue).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else if messages.isEmpty {
+                        Text("Commence la conversation")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 44)
+                    }
+                    if let session {
+                        ForEach(messages) { note in
+                            bubble(note.body, mine: note.senderId == session.user.id)
+                                .id(note.id)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("kutana-chat-latest")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .background(Color(uiColor: .systemBackground))
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: messages.last?.id) { _, last in
+                if last != nil { reader.scrollTo("kutana-chat-latest", anchor: .bottom) }
+            }
+            .onChange(of: composing) { _, focused in
+                if focused { reader.scrollTo("kutana-chat-latest", anchor: .bottom) }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            composer(isReady: session != nil)
+        }
+        .accessibilityIdentifier("kutana-direct-conversation")
+    }
+
+    private func bubble(_ text: String, mine: Bool) -> some View {
+        HStack(spacing: 0) {
+            if mine { Spacer(minLength: 44) }
+            Text(text)
+                .font(.body)
+                .foregroundStyle(mine ? Color.white : Color.primary)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 10)
+                .background(mine ? Color.accentColor : Color(uiColor: .secondarySystemBackground), in: Capsule())
+                .textSelection(.enabled)
+                .accessibilityLabel((mine ? "Toi : " : "Contact : ") + text)
+            if !mine { Spacer(minLength: 44) }
+        }
+    }
+
+    private func composer(isReady: Bool) -> some View {
+        VStack(spacing: 8) {
+            if let error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message", text: $draft, axis: .vertical)
+                    .lineLimit(1...4)
+                    .padding(.vertical, 9)
+                    .padding(.leading, 14)
+                    .focused($composing)
+                    .disabled(!isReady || pending != nil)
+                    .accessibilityIdentifier("kutana-chat-compose")
+                if busy {
+                    ProgressView().frame(width: 44, height: 44)
+                } else {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        Image(systemName: pending == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
+                            .font(.system(size: 30))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(canSend(isReady) ? Color.accentColor : Color.secondary)
+                    .disabled(!canSend(isReady))
+                    .accessibilityLabel(pending == nil ? "Envoyer" : "Réessayer l’envoi")
+                    .accessibilityIdentifier("kutana-chat-send")
+                }
+            }
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func canSend(_ ready: Bool) -> Bool {
+        ready && !busy && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func load() async {
@@ -163,6 +265,12 @@ struct KutanaDirectChatScreen: View {
             if !messages.contains(where: { $0.id == result.id }) { messages.append(result) }
             pending = nil
             draft = ""
+        } catch Transport.Failure.requestRejected(404) {
+            guard !Task.isCancelled, active else { return }
+            pending = nil
+            self.error = listing != nil
+                ? "Contact indisponible. Sur une annonce active, vérifie que l’autre personne a activé Messages dans KUTANA."
+                : "Cette conversation n’est plus disponible."
         } catch {
             if !Task.isCancelled, active { self.error = "Envoi non confirmé. Tu peux réessayer sans créer de doublon." }
         }

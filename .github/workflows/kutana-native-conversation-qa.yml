@@ -1,0 +1,22 @@
+name: KUTANA native conversation QA
+on:
+  push:
+    branches: [fix/kutana-native-conversation-ui-20261201]
+permissions:
+  contents: read
+jobs:
+  native-conversation:
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Compile the native iPhone target
+        run: |
+          set -o pipefail
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Candidate -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - run: node --test staging/kutana_supabase_chat/*.test.mjs
