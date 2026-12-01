@@ -669,8 +669,11 @@ struct KutanaCloudPreview: View {
                     } publish: {
                         Button {
                             jobPublisher = .init(id: UUID().uuidString)
-                        } label: { Label("Publier une offre", systemImage: "plus") }
-                            .accessibilityIdentifier("kutana-open-job-publisher")
+                        } label: {
+                            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Publier une offre")
+                        .accessibilityIdentifier("kutana-open-job-publisher")
                     }
                 }
             }
@@ -767,8 +770,11 @@ struct KutanaCloudPreview: View {
                     } bell: {
                         catalogueAlertBell
                     } publish: {
-                        Button { showListingComposer = true } label: { Label("Déposer une annonce", systemImage: "plus") }
-                            .accessibilityIdentifier("kutana-create-listing")
+                        Button { showListingComposer = true } label: {
+                            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Déposer une annonce")
+                        .accessibilityIdentifier("kutana-create-listing")
                     }
                 }
             }

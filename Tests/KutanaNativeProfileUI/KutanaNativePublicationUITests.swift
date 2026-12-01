@@ -55,8 +55,15 @@ final class KutanaNativePublicationUITests: XCTestCase {
         let form = app.navigationBars[title]
         if scroll { bringIntoView(button, in: app) }
         let hittable = NSPredicate { _, _ in button.exists && button.isHittable }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: nil)], timeout: 15),
-                       .completed, "The button must be tappable before opening \(title)")
+        let ready = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: nil)], timeout: 15)
+        if ready != .completed {
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "Publishing entry point: " + title
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            print("Publishing entry point not hittable: \(app.debugDescription)")
+        }
+        XCTAssertEqual(ready, .completed, "The button must be tappable before opening \(title)")
         button.tap()
         if !form.waitForExistence(timeout: 5), button.isHittable {
             // Hosted iPhone can transition its toolbar geometry after XCTest
