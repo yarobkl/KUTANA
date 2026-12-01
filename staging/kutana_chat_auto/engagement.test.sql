@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP true
 \ir engagement.sql
 begin;
-do $
+do $$
 declare
   a text := repeat('a',64);
   ta text := repeat('d',64);

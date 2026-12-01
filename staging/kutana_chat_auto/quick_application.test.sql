@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP true
 \ir quick_application.sql
 begin;
-do $
+do $$
 declare
   a text := repeat('a',64);
   b text := repeat('b',64);

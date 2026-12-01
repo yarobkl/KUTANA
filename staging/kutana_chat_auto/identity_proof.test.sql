@@ -1,6 +1,6 @@
 \ir identity_proof.sql
 begin;
-do $
+do $$
 declare
   item uuid := '00000000-0000-4000-8000-000000000056';
 begin
