@@ -30,14 +30,11 @@ struct KutanaCloudPreview: View {
     @ObservedObject private var shareInbox = KutanaNativeShareInbox.shared
     @State private var privateSheet: NativePrivateSheet?
     @State private var chatDestination: ChatDestination?
-    @State private var listingChatDestination: ChatDestination?
-    private struct ChatDestination: Identifiable, Hashable {
+    private struct ChatDestination: Identifiable {
         let id = UUID()
         let listing: ListingRecord?
         let profile: String
         let session: KutanaDirectChatSession
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
-        func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
     private var chatLatencyFixture: Bool {
         #if targetEnvironment(simulator)
@@ -259,7 +256,10 @@ struct KutanaCloudPreview: View {
         #if KUTANA_NATIVE_CANDIDATE
         .sheet(item: $privateSheet) { privateSheetView($0) }
         .fullScreenCover(item: $chatDestination) { destination in
-            directConversation(destination, pushed: false)
+            KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title) },
+                profileKey: destination.profile,
+                isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
+                identity: destination.session, offlineFixture: chatLatencyFixture)
         }
         .task(id: appleSession.profileKey) {
             guard let profile = appleSession.profileKey, signedIn(as: profile),
@@ -274,12 +274,12 @@ struct KutanaCloudPreview: View {
         }
         .onChange(of: appleSession.state) { old, new in
             if old == .signedIn && new != .signedIn {
-                directChat?.clear(profileKey: nil); directChat = nil; chatDestination = nil; listingChatDestination = nil
+                directChat?.clear(profileKey: nil); directChat = nil; chatDestination = nil
                 shareInbox.clear(); threads.clearDisplay(); privateSheet = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
-            directChat?.clear(profileKey: appleSession.profileKey); directChat = nil; chatDestination = nil; listingChatDestination = nil
+            directChat?.clear(profileKey: appleSession.profileKey); directChat = nil; chatDestination = nil
             threads.clearDisplay(); shareInbox.clear(); privateSheet = nil
         }
         .alert("Espace privé", isPresented: Binding(get: { privateError != nil }, set: { if !$0 { privateError = nil } })) {
@@ -1080,14 +1080,7 @@ struct KutanaCloudPreview: View {
 
     @MainActor private func showDirectChat(listing: ListingRecord?, profileKey: String) {
         guard chatLatencyFixture || signedIn(as: profileKey), let session = prepareDirectChat() else { return }
-        let destination = ChatDestination(listing: listing, profile: profileKey, session: session)
-        if listing == nil { chatDestination = destination } else { listingChatDestination = destination }
-    }
-
-    private func directConversation(_ destination: ChatDestination, pushed: Bool) -> some View {
-        KutanaDirectChatScreen(listing: destination.listing.map { .init(id: $0.id, title: $0.title) },
-            profileKey: destination.profile, isCurrentProfile: { chatLatencyFixture || signedIn(as: destination.profile) },
-            identity: destination.session, offlineFixture: chatLatencyFixture, usesExistingNavigation: pushed)
+        chatDestination = .init(listing: listing, profile: profileKey, session: session)
     }
     @ViewBuilder private func privateSheetView(_ sheet: NativePrivateSheet) -> some View {
         switch sheet.content {
@@ -1241,9 +1234,6 @@ struct KutanaCloudPreview: View {
             }
         }
         #if KUTANA_NATIVE_CANDIDATE
-        .navigationDestination(item: $listingChatDestination) { destination in
-            directConversation(destination, pushed: true)
-        }
         .task(id: ownerScope == nil ? sellerKey(for: nativeAction) : nil) {
             guard ownerScope == nil, let key = sellerKey(for: nativeAction) else { return }
             await verifyListingSeller(key)
