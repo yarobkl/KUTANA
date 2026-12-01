@@ -15,7 +15,7 @@ final class KutanaNativePublicationUITests: XCTestCase {
         }
         if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
         if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
-        if ownListing { app.launchArguments += ["-kutanaOwnListingFixture"] }
+        if ownListing { app.launchArguments += ["-kutanaOwnListingFixture", "-kutanaGalleryLifecycleQA"] }
         if applicationFixture { app.launchArguments += ["-kutanaApplicationPDFUITest"] }
         app.launch()
         return app
@@ -253,14 +253,23 @@ final class KutanaNativePublicationUITests: XCTestCase {
         tap(card, in: app)
         XCTAssertTrue(app.navigationBars["Détails"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Réfrigérateur 250 L d’occasion"].exists)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Mise en marche possible")).firstMatch.exists)
+        let settledGallery = element("kutana-listing-gallery-empty", in: app)
+        XCTAssertTrue(settledGallery.waitForExistence(timeout: 10))
+        let description = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Mise en marche possible")).firstMatch
+        bringIntoView(description, in: app)
+        XCTAssertTrue(description.exists)
         let ownNotice = element("kutana-own-listing", in: app)
         bringIntoView(ownNotice, in: app)
         XCTAssertTrue(ownNotice.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["kutana-contact-listing-seller"].exists)
         let favorite = app.buttons["kutana-save-favorite"]
+        XCTAssertTrue(favorite.isHittable)
         XCTAssertEqual(favorite.label, "Favori enregistré")
         favorite.tap()
+        XCTAssertEqual(favorite.label, "Enregistrer en favori")
+        bringIntoView(settledGallery, in: app)
+        XCTAssertTrue(settledGallery.exists)
+        XCTAssertFalse(element("kutana-listing-gallery-loading", in: app).exists)
     }
 
     func testGuestSeesSignInGuidanceOnJobDetail() {

@@ -1070,67 +1070,85 @@ struct KutanaCloudPreview: View {
     }
     #endif
 
+    private func detailGalleryLoader(id: UUID, hasPhotos: Bool) -> (@MainActor () async throws -> [Data])? {
+        #if targetEnvironment(simulator)
+        if catalogue == nil, publishingTest,
+           ProcessInfo.processInfo.arguments.contains("-kutanaGalleryLifecycleQA"),
+           KutanaCatalogueFixtures.listings.first?.id == id {
+            return {
+                try await Task.sleep(for: .seconds(2))
+                return []
+            }
+        }
+        #endif
+        guard hasPhotos, let catalogue else { return nil }
+        return { try await catalogue.listingGallery(id: id) }
+    }
+
     private func detail(title: String, subtitle: String, label: String, city: String,
                         description: String, heading: String, symbol: String,
                         id: UUID, bookmarks: Binding<String>, hasPhotos: Bool = false,
                         contact: KutanaContactPolicy.Target? = nil, nativeAction: NativeDetailAction? = nil,
                         ownerScope: (account: CKRecord.ID, profile: String)? = nil) -> some View {
         let bookmarked = bookmarkIDs(bookmarks.wrappedValue).contains(id.uuidString)
-        return List {
-            if hasPhotos, let catalogue {
-                KutanaPublishedListingGallery(catalogue: catalogue, id: id)
-                    .listRowInsets(.init())
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.title2.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(14)
-                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-                    .accessibilityHidden(true)
-                Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text(subtitle).font(.title3).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 12)
-            .listRowInsets(.init(top: 8, leading: 0, bottom: 8, trailing: 0))
-            .listRowBackground(Color.clear)
-            Section("En bref") {
-                Label(city, systemImage: "mappin.circle")
-                Label(label, systemImage: symbol)
-            }
-            Section(heading) { Text(description).textSelection(.enabled) }
-            #if KUTANA_NATIVE_CANDIDATE
-            detailStatistics(id: id, action: nativeAction, ownerScope: ownerScope)
-            if ownerScope == nil, let nativeAction {
-                Section {
-                    switch nativeAction {
-                    case .job:
-                        Button {
-                            Task { await openPrivateContact(nativeAction) }
-                        } label: {
-                            Label("Postuler avec un CV", systemImage: "doc.badge.plus")
+        let galleryLoader = detailGalleryLoader(id: id, hasPhotos: hasPhotos)
+        return KutanaDetailGalleryHost(id: id, loader: galleryLoader) { gallery in
+            List {
+                VStack(alignment: .leading, spacing: 9) {
+                    Image(systemName: symbol)
+                        .font(.title2.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(14)
+                        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityHidden(true)
+                    Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(subtitle).font(.title3).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 12)
+                .listRowInsets(.init(top: 8, leading: 0, bottom: 8, trailing: 0))
+                .listRowBackground(Color.clear)
+                if galleryLoader != nil {
+                    KutanaPublishedListingGallery(model: gallery, id: id)
+                        .listRowInsets(.init())
+                }
+                Section("En bref") {
+                    Label(city, systemImage: "mappin.circle")
+                    Label(label, systemImage: symbol)
+                }
+                Section(heading) { Text(description).textSelection(.enabled) }
+                #if KUTANA_NATIVE_CANDIDATE
+                detailStatistics(id: id, action: nativeAction, ownerScope: ownerScope)
+                if ownerScope == nil, let nativeAction {
+                    Section {
+                        switch nativeAction {
+                        case .job:
+                            Button {
+                                Task { await openPrivateContact(nativeAction) }
+                            } label: {
+                                Label("Postuler avec un CV", systemImage: "doc.badge.plus")
+                            }
+                            .accessibilityIdentifier("kutana-open-application")
+                            if !publicationAuthorized && !applicationPDFUITest {
+                                Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("kutana-application-sign-in-hint")
+                            }
+                        case .listing(let listing):
+                            listingSellerContact(listing)
                         }
-                        .accessibilityIdentifier("kutana-open-application")
-                        if !publicationAuthorized && !applicationPDFUITest {
-                            Text("Connecte-toi avec Apple pour joindre ton CV en privé.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("kutana-application-sign-in-hint")
-                        }
-                    case .listing(let listing):
-                        listingSellerContact(listing)
                     }
                 }
-            }
-            #endif
-            if let contact {
-                Section {
-                    Button { contactSheet = .init(target: contact) } label: {
-                        switch contact {
-                        case .listing: Label("Contacter le vendeur", systemImage: "bubble.left")
-                        case .followUp: Label("Relancer ma candidature", systemImage: "bubble.left")
+                #endif
+                if let contact {
+                    Section {
+                        Button { contactSheet = .init(target: contact) } label: {
+                            switch contact {
+                            case .listing: Label("Contacter le vendeur", systemImage: "bubble.left")
+                            case .followUp: Label("Relancer ma candidature", systemImage: "bubble.left")
+                            }
                         }
+                        .accessibilityIdentifier("kutana-private-contact")
                     }
-                    .accessibilityIdentifier("kutana-private-contact")
                 }
             }
         }
@@ -1146,10 +1164,14 @@ struct KutanaCloudPreview: View {
             } label: {
                 Label(bookmarked ? "Favori enregistré" : "Enregistrer en favori",
                       systemImage: bookmarked ? "heart.fill" : "heart")
-                    .frame(maxWidth: .infinity)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color.primary.opacity(0.10), in: Capsule())
+                    .contentShape(Capsule())
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: bookmarked)
             .accessibilityIdentifier("kutana-save-favorite")
             .accessibilityHint(bookmarked ? "Retire cette fiche de tes favoris" : "Garde cette fiche sur cet iPhone")

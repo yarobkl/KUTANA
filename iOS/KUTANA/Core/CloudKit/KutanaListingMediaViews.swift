@@ -31,48 +31,88 @@ struct KutanaListingCover: View {
     }
 }
 
-struct KutanaPublishedListingGallery: View {
-    let catalogue: KutanaCloudCatalogue
+/// Lives on the detail route, above the List's virtualized photo row.
+@MainActor
+struct KutanaDetailGalleryHost<Content: View>: View {
     let id: UUID
-    private enum Phase {
-        case loading, empty, available([Data]), failed
+    let loader: (@MainActor () async throws -> [Data])?
+    let content: (KutanaDetailGalleryModel) -> Content
+    @StateObject private var model = KutanaDetailGalleryModel()
+
+    init(id: UUID, loader: (@MainActor () async throws -> [Data])?,
+         @ViewBuilder content: @escaping (KutanaDetailGalleryModel) -> Content) {
+        self.id = id
+        self.loader = loader
+        self.content = content
     }
 
-    private struct Request: Equatable {
+    var body: some View {
+        let request = KutanaDetailGalleryModel.Request(id: id, attempt: model.attempt)
+        content(model)
+            .task(id: loader == nil ? nil : request) {
+                guard let loader else { return }
+                await model.load(request, using: loader)
+            }
+    }
+}
+
+@MainActor
+final class KutanaDetailGalleryModel: ObservableObject {
+    enum Phase { case loading, empty, available([Data]), failed }
+    struct Request: Equatable {
         let id: UUID
         let attempt: UUID
     }
 
-    @State private var phase: Phase = .loading
-    @State private var attempt = UUID()
+    @Published private var state: (request: Request, phase: Phase)?
+    @Published private(set) var attempt = UUID()
+
+    func phase(for id: UUID) -> Phase {
+        guard let state, state.request == Request(id: id, attempt: attempt) else { return .loading }
+        return state.phase
+    }
+
+    func retry() { attempt = UUID() }
+
+    func load(_ request: Request, using loader: @MainActor () async throws -> [Data]) async {
+        if let state, state.request == request {
+            if case .loading = state.phase {} else { return }
+        }
+        state = (request, .loading)
+        do {
+            let photos = try await loader()
+            try Task.checkCancellation()
+            guard state?.request == request, attempt == request.attempt else { return }
+            state = (request, photos.isEmpty ? .empty : .available(photos))
+        } catch {
+            guard !Task.isCancelled, state?.request == request, attempt == request.attempt else { return }
+            state = (request, .failed)
+        }
+    }
+}
+
+@MainActor
+struct KutanaPublishedListingGallery: View {
+    @ObservedObject var model: KutanaDetailGalleryModel
+    let id: UUID
 
     var body: some View {
         Group {
-            switch phase {
+            switch model.phase(for: id) {
             case .available(let photos):
                 KutanaListingGallery(photos: photos)
             case .loading:
-                ProgressView("Chargement des photos…").padding()
+                ProgressView("Chargement des photos…")
+                    .accessibilityIdentifier("kutana-listing-gallery-loading")
+                    .padding()
             case .empty:
                 Label("Aucune photo disponible", systemImage: "photo")
+                    .accessibilityIdentifier("kutana-listing-gallery-empty")
                     .foregroundStyle(.secondary)
             case .failed:
-                Button("Recharger les photos") { attempt = UUID() }
+                Button("Recharger les photos") { model.retry() }
                     .padding()
             }
-        }
-        .task(id: Request(id: id, attempt: attempt)) { await load() }
-    }
-
-    @MainActor private func load() async {
-        phase = .loading
-        do {
-            let photos = try await catalogue.listingGallery(id: id)
-            try Task.checkCancellation()
-            phase = photos.isEmpty ? .empty : .available(photos)
-        } catch is CancellationError {
-        } catch {
-            if !Task.isCancelled { phase = .failed }
         }
     }
 }
