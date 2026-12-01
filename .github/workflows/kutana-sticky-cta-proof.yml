@@ -1,14 +1,14 @@
 name: KUTANA sticky CTA iPhone proof
 on:
   push:
-    branches: [qa/kutana-sticky-cta-20261201]
+    branches: [qa/kutana-sticky-cta-intel-20261201]
 permissions:
   contents: read
 
 jobs:
   simulator:
-    if: github.ref_name == 'qa/kutana-sticky-cta-20261201'
-    runs-on: macos-26
+    if: github.ref_name == 'qa/kutana-sticky-cta-intel-20261201'
+    runs-on: macos-26-intel
     timeout-minutes: 42
     steps:
       - uses: actions/checkout@v4
