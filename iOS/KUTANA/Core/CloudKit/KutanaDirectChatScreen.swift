@@ -169,26 +169,44 @@ struct KutanaDirectChatScreen: View {
         #else
         card = participantKey == profileTarget ? participantProfile : nil
         #endif
-        return HStack(spacing: 12) {
-            KutanaChatProfileAvatar(photo: card?.avatarJpeg, size: 37)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                if let name = card?.displayName {
-                    Text(name).font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("kutana-chat-recipient-name")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                KutanaChatProfileAvatar(photo: card?.avatarJpeg, size: 46)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let name = card?.displayName {
+                        Text(name).font(.headline.weight(.semibold))
+                            .accessibilityIdentifier("kutana-chat-recipient-name")
+                    }
+                    Text(role)
+                        .font(card?.displayName == nil ? .subheadline.weight(.semibold) : .footnote)
+                        .foregroundStyle(card?.displayName == nil ? Color.primary : Color.secondary)
+                        .accessibilityIdentifier("kutana-chat-recipient-role")
                 }
-                Text(role).font((card?.displayName != nil) ? .caption : .subheadline.weight(.semibold))
-                    .accessibilityIdentifier("kutana-chat-recipient-role")
-                if let title, !title.isEmpty {
-                    Text("Annonce : \(title)")
-                        .font(.footnote)
-                        .accessibilityIdentifier("kutana-chat-context-listing")
-                }
-                if let city, !city.isEmpty {
-                    Text(city).font(.caption).foregroundStyle(.secondary)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let title, !title.isEmpty {
+                HStack(spacing: 11) {
+                    Image(systemName: "tag.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 34, height: 34)
+                        .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ANNONCE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(title).font(.subheadline.weight(.semibold))
+                            .accessibilityLabel("Annonce : \(title)")
+                            .accessibilityIdentifier("kutana-chat-context-listing")
+                        if let city, !city.isEmpty {
+                            Text(city).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(8)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
