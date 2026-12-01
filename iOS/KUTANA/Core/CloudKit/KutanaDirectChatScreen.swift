@@ -148,7 +148,6 @@ struct KutanaDirectChatScreen: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             composer(isReady: session != nil)
         }
-        .accessibilityIdentifier("kutana-direct-conversation")
     }
 
     private func bubble(_ text: String, mine: Bool) -> some View {
