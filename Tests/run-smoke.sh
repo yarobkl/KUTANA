@@ -16,3 +16,7 @@ swiftc -parse-as-library iOS/KUTANA/Core/Domain/Models.swift iOS/KUTANA/Core/Dom
 
 swiftc -parse-as-library iOS/KUTANA/Core/Domain/Models.swift iOS/KUTANA/Core/Domain/Drafts.swift iOS/KUTANA/Core/Networking/Backend.swift Tests/HTTPBodyFixture.swift Tests/publications_smoke.swift -o /tmp/kutana-publications-smoke
 /tmp/kutana-publications-smoke
+
+swiftc -parse-as-library iOS/KUTANA/Core/CloudKit/KutanaQuickInboxFeedback.swift Tests/quick_inbox_feedback.swift -o /tmp/kutana-quick-inbox-feedback
+/tmp/kutana-quick-inbox-feedback
+echo "Quick application inbox feedback: OK"

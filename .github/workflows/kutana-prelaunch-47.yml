@@ -67,7 +67,7 @@ jobs:
         env:
           PGPASSWORD: local-only
   ios:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4

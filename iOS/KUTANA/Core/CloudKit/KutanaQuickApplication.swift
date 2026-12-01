@@ -146,6 +146,7 @@ struct KutanaQuickApplicationsInbox: View {
     let transport: Transport
     let isCurrent: @MainActor () -> Bool
 
+    @State private var receivedPage = false
     @State private var entries: [Transport.QuickApplicant] = []
     @State private var loading = false
     @State private var more = true
@@ -154,18 +155,23 @@ struct KutanaQuickApplicationsInbox: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let canRead = isCurrent()
+        let feedback = KutanaQuickInboxFeedback(canRead: canRead, receivedPage: receivedPage,
+                                                loading: loading, failed: failure, count: entries.count)
         List {
-            if entries.isEmpty, !loading, !failure { Text("Aucune candidature rapide.") }
-            ForEach(Array(entries.enumerated()), id: \.offset) { _, person in
+            if feedback == .empty { Text("Aucune candidature rapide.") }
+            ForEach(Array((canRead ? entries : []).enumerated()), id: \.offset) { _, person in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(person.givenName + " " + person.familyName).font(.headline)
                     Text(person.phone).textSelection(.enabled)
                 }
                 .privacySensitive()
             }
-            if loading { ProgressView() }
-            if failure { Text("Les candidatures ne sont pas disponibles pour le moment.") }
-            if more || failure {
+            if feedback == .loading { ProgressView("Chargement des candidatures…") }
+            if feedback == .failed || feedback == .unavailable {
+                Text("Les candidatures ne sont pas disponibles pour le moment.")
+            }
+            if canRead && (more || failure) {
                 Button(entries.isEmpty ? "Actualiser" : "Charger la suite") { Task { await load() } }
                     .disabled(loading)
             }
@@ -190,6 +196,7 @@ struct KutanaQuickApplicationsInbox: View {
             let rows = try await transport.quickApplications(job: jobID, before: entries.last?.receivedAt, session: session)
             guard generation == epoch, isCurrent(), !Task.isCancelled else { return }
             failure = false
+            receivedPage = true
             entries.append(contentsOf: rows)
             more = rows.count == 30
         } catch { if generation == epoch, isCurrent() { failure = true } }
@@ -198,6 +205,7 @@ struct KutanaQuickApplicationsInbox: View {
     @MainActor private func clear() {
         generation = UUID()
         entries = []
+        receivedPage = false
         loading = false
         more = true
         failure = false
