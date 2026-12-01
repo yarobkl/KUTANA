@@ -1,0 +1,10 @@
+# Vérification d’identité CloudKit Development
+
+Ce module n’est pas branché à l’app, au serveur de démonstration ni à un endpoint public. Il ne valide pas les jetons Sign in with Apple à lui seul et n’ouvre aucune session. Les tests simulent exclusivement la réponse d’Apple et n’envoient aucun jeton ni donnée.
+
+1. Un build de développement signé utilise le conteneur et le jeton API **Development** de KUTANA. L’iPhone obtient un jeton court à usage unique avec [CKFetchWebAuthTokenOperation](https://developer.apple.com/documentation/cloudkit/ckfetchwebauthtokenoperation) et le transmet au service privé via HTTPS, corps sensible non journalisé. Ce jeton ne donne pas au broker un moyen d’ouvrir un CV ou de lire le CloudKit privé.
+2. Le service vérifie séparément Sign in with Apple (signature et claims, challenge à usage unique) et retrouve dans sa propre recette à deux comptes le créateur système attendu. Ce rapprochement est préparé par l’opérateur à partir de fiches fictives CloudKit Development, pas appris à la première connexion et jamais fourni par le client.
+3. Le module compare la réponse de [users/caller](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/FetchCurrentUserIdentity.html) au créateur attendu. Il refuse un compte sans identifiant vérifiable, une réponse multiple ou contradictoire. Il ne conserve ni nom ni courriel. Une panne reste un état distinct et le prochain essai utilise un jeton éphémère neuf, jamais de repli vers Production. Les paramètres sensibles ne doivent pas apparaître dans les journaux proxy ou APM.
+4. Encore à vérifier sur l’infrastructure privée : jeton API Development configuré dans le coffre, véritable réponse Apple pour deux comptes et un compte non découvrable, refus des comptes croisés et du jeton déjà consommé, puis APNs sandbox avec consentement sur deux iPhone. Un succès local ne prouve ni disponibilité Apple ni livraison d’une notification.
+
+Commande locale : `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s staging/kutana_broker -v`.
