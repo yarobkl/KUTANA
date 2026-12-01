@@ -85,7 +85,7 @@ export function appleReader({environment,apiToken,fetcher=fetch,diagnose=()=>{}}
   };
 }
 
-export function gateway({apple,apiToken,fingerprint,rpc}) {
+export function gateway({apple,apiToken,fingerprint,rpc,wakePush=()=>{}}) {
   return async(req)=>{
     if(req.method!=="POST")return response(405,{error:"method_not_allowed"});
     let input;
@@ -127,6 +127,20 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
         return response(200,await rpc("kutana_publication_engagement",{p_kind:input.kind,
           p_reference:input.reference,p_action:input.operation,p_digest:d,
           p_owner:await fingerprint(publication.owner),p_favorite:input.favorite??null}));
+      }
+      if(input.action==="push_device"){
+        const remove=input.operation==="remove";
+        if((!remove&&input.operation!=="register")||
+           !/^[0-9a-f]{64}$/.test(input.installation??"")||
+           Object.keys(input).some(k=>!["action","operation","installation","token","messages","applications"].includes(k))||
+           (remove?[input.token,input.messages,input.applications].some(v=>v!==undefined):
+            !/^(?:[0-9a-f]{2}){16,128}$/.test(input.token??"")||!["boolean","boolean"].every((t,i)=>typeof [input.messages,input.applications][i]===t)))
+          return response(400,{error:"invalid_request"});
+        if(!secret&&!remove)return response(401,{error:"bad_session"});
+        const ok=await rpc("kutana_push_device",{p_digest:secret?await digest(secret):null,
+          p_install_hash:await digest(input.installation),p_token:input.token??null,
+          p_messages:input.messages??null,p_applications:input.applications??null,p_remove:remove});
+        return response(200,ok);
       }
       if(!secret)return response(401,{error:"bad_session"});
       const opts={p_digest:await digest(secret),p_action:input.action};
@@ -189,10 +203,12 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
           return response(401,{error:"bad_session"});
         const job=await apple.publication(input.reference,"job");
         if(!job)return response(404,{error:"contact_unavailable"});
-        return response(200,await rpc("kutana_quick_application",{p_digest:opts.p_digest,p_job:input.reference,
+        const receipt=await rpc("kutana_quick_application",{p_digest:opts.p_digest,p_job:input.reference,
           p_recruiter:await fingerprint(job.owner),p_action:sending?"send":"list",
           ...(sending?{p_given:input.given_name.trim(),p_family:input.family_name.trim(),p_phone:input.phone}:
-            {p_before:input.before??null})}));
+            {p_before:input.before??null})});
+        if(sending&&receipt?.submitted) try { wakePush(); } catch {}
+        return response(200,receipt);
       }
 
       if(input.action==="open_listing"||input.action==="send_listing"){
@@ -217,7 +233,9 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
         opts.p_id=input.id;
         opts.p_body=body;
       }
-      return response(200,await rpc("kutana_chat_auto_access",opts));
+      const result=await rpc("kutana_chat_auto_access",opts);
+      if(["send","send_listing"].includes(input.action) && result?.thread_id) try { wakePush(); } catch {}
+      return response(200,result);
     }catch(error){
       const code=error?.code;
       if(code==="28000")return response(401,{error:"bad_session"});
