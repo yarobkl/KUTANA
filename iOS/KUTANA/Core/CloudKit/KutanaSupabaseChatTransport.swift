@@ -10,6 +10,8 @@ struct KutanaSupabaseChatTransport: Sendable {
         let id = UUID()
     }
     struct Message: Decodable, Identifiable, Sendable {
+        enum Receipt: String, Decodable, Sendable { case sent, delivered, read }
+        let receipt: Receipt?
         let id: UUID
         let mine: Bool
         let body: String
@@ -19,6 +21,7 @@ struct KutanaSupabaseChatTransport: Sendable {
     struct Thread: Decodable, Identifiable, Sendable {
         let threadId: UUID
         let title: String?
+        let incomingId: UUID?
         let lastMessageAt: String
         var id: UUID { threadId }
     }
@@ -78,6 +81,11 @@ struct KutanaSupabaseChatTransport: Sendable {
         let result: Message = try await request(["action":action,"reference":reference.uuidString,"id":id.uuidString,"body":body], session: session)
         guard result.id == id, result.mine, result.threadId != nil else { throw Failure.invalidResponse }
         return result
+    }
+    func receipt(thread: UUID, message: UUID, read: Bool, session: Session) async throws {
+        let ok: Bool = try await request(["action": read ? "read" : "delivered",
+            "reference": thread.uuidString, "id": message.uuidString], session: session)
+        guard ok else { throw Failure.invalidResponse }
     }
     func inbox(session: Session) async throws -> [Thread] {
         try await request(["action":"inbox"], session: session)

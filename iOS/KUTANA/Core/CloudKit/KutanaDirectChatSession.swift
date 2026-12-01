@@ -35,6 +35,22 @@ final class KutanaDirectChatSession: ObservableObject {
         }
     }
 
+    func acknowledgeDelivery(profileKey: String) async {
+        await restore(profileKey: profileKey)
+        guard !Task.isCancelled, profile == profileKey, let current = session else { return }
+        do {
+            let recent = try await transport.inbox(session: current)
+            for thread in recent {
+                guard !Task.isCancelled, profile == profileKey, session?.id == current.id else { return }
+                if let incomingId = thread.incomingId {
+                    try await transport.receipt(thread: thread.id, message: incomingId, read: false, session: current)
+                }
+            }
+        } catch Transport.Failure.requestRejected(401) {
+            invalidate(current.id)
+        } catch { }
+    }
+
     func invalidate(_ id: UUID) {
         if session?.id == id { session = nil }
     }

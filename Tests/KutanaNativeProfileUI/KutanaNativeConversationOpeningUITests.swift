@@ -18,19 +18,24 @@ final class KutanaNativeConversationOpeningUITests: XCTestCase {
         attach("01-discuter-avec-le-vendeur", app)
         discuss.tap()
         let field = app.textFields["kutana-chat-compose"]
-        guard field.waitForExistence(timeout: 3) else {
-            attach("ecran-apres-appui", app)
-            XCTFail("Composer absent after tap: \(app.debugDescription)")
-            return
-        }
+        XCTAssertTrue(field.waitForExistence(timeout: 3), "A server response must not be required to render the conversation.")
         XCTAssertTrue(field.isEnabled)
         XCTAssertFalse(app.buttons["kutana-chat-send"].isEnabled)
         XCTAssertFalse(app.buttons["Continuer avec Apple"].exists)
+        XCTAssertFalse(app.staticTexts["Connexion en arrière-plan…"].exists)
         attach("02-conversation-ouverte", app)
         field.tap()
         field.typeText("Bonjour, est-ce toujours disponible ?")
         XCTAssertTrue(String(describing: field.value).contains("Bonjour"))
         attach("03-conversation-saisie", app)
+        let send = app.buttons["kutana-chat-send"]
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        let pending = app.staticTexts["Bonjour, est-ce toujours disponible ?"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Lu"].exists)
+        XCTAssertFalse(app.staticTexts["Reçu"].exists)
+        attach("04-bulle-en-attente", app)
     }
 
     private func attach(_ name: String, _ app: XCUIApplication) {

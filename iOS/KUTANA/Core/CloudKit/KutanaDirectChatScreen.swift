@@ -15,6 +15,7 @@ struct KutanaDirectChatScreen: View {
     var offlineFixture = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var lifecycle
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeThread: UUID?
     @State private var threads: [Transport.Thread] = []
     @State private var messages: [Transport.Message] = []
@@ -22,6 +23,10 @@ struct KutanaDirectChatScreen: View {
     @State private var draft = ""
     @State private var pending: (id: UUID, body: String)?
     @State private var busy = false
+    @State private var introVisible = false
+    @State private var awaitedSession = false
+    @State private var receiptsInFlight: Set<UUID> = []
+    @State private var acknowledgedRead: Set<UUID> = []
     @State private var error: String?
 
     private var active: Bool { lifecycle == .active && isCurrentProfile() }
@@ -38,9 +43,10 @@ struct KutanaDirectChatScreen: View {
                 } else {
                     List {
                         if active {
-                            if identity.session != nil { inbox } else { activation }
+                            if identity.session != nil { inbox }
                             if let message = error ?? identity.error {
                                 Text(message).foregroundStyle(.secondary)
+                                Button("Réessayer") { Task { await identity.restore(profileKey: profileKey) } }
                             }
                         }
                     }
@@ -61,6 +67,8 @@ struct KutanaDirectChatScreen: View {
                             activeThread = nil
                             messages = []
                             pending = nil
+                            awaitedSession = false
+                            acknowledgedRead.removeAll()
                             draft = ""
                         }
                     }
@@ -76,6 +84,17 @@ struct KutanaDirectChatScreen: View {
                     await identity.restore(profileKey: profileKey)
                     await load()
                     do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                }
+            }
+            .onChange(of: identity.session?.id) { _, current in
+                guard current != nil, awaitedSession, active else { return }
+                awaitedSession = false
+                Task { await send() }
+            }
+            .onChange(of: identity.error) { _, issue in
+                if awaitedSession, issue != nil {
+                    awaitedSession = false
+                    error = "Le message est en attente. Réessaie dans un instant."
                 }
             }
             .onChange(of: lifecycle) { _, state in
@@ -102,34 +121,51 @@ struct KutanaDirectChatScreen: View {
         }
     }
 
-    private var activation: some View {
-        VStack(spacing: 12) {
-            if let issue = identity.error {
-                Text(issue).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Réessayer") { Task { await identity.restore(profileKey: profileKey) } }
-            } else {
-                ProgressView("Connexion en arrière-plan…").font(.footnote)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
     private func conversationView(_ session: Transport.Session?) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(spacing: 9) {
-                    if messages.isEmpty {
-                        if session == nil { activation.padding(.top, 9) }
-                        Text("Commence la conversation")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 44)
+                    if messages.isEmpty && pending == nil {
+                        VStack(spacing: 10) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.title2.weight(.medium))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                            Text("Commence la conversation")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 48)
+                        .opacity(introVisible ? 1 : 0)
+                        .offset(y: introVisible || reduceMotion ? 0 : 7)
+                        .accessibilityIdentifier("kutana-chat-intro")
+                        .onAppear {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { introVisible = true }
+                        }
                     }
                     if session != nil {
                         ForEach(messages) { note in
-                            bubble(note.body, mine: note.mine)
-                                .id(note.id)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                bubble(note.body, mine: note.mine)
+                                if note.mine, let receipt = note.receipt, receipt != .sent {
+                                    receiptMark(receipt)
+                                }
+                            }
+                            .id(note.id)
+                            .onAppear { if !note.mine { Task { await acknowledgeRead(note) } } }
                         }
+                    }
+                    if let pending, !messages.contains(where: { $0.id == pending.id }) {
+                        VStack(alignment: .trailing, spacing: 3) {
+                            bubble(pending.body, mine: true)
+                                .opacity(0.82)
+                            if error != nil {
+                                Label("Non envoyé", systemImage: "exclamationmark.circle")
+                                    .font(.caption2.weight(.semibold)).foregroundStyle(.red)
+                            }
+                        }
+                        .id(pending.id)
+                        .transition(reduceMotion ? .identity : .offset(y: 12).combined(with: .opacity))
                     }
                     Color.clear.frame(height: 1).id("kutana-chat-latest")
                 }
@@ -141,12 +177,19 @@ struct KutanaDirectChatScreen: View {
             .onChange(of: messages.last?.id) { _, last in
                 if last != nil { reader.scrollTo("kutana-chat-latest", anchor: .bottom) }
             }
+            .onChange(of: pending?.id) { _, marker in
+                if marker != nil {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+                        reader.scrollTo("kutana-chat-latest", anchor: .bottom)
+                    }
+                }
+            }
             .onChange(of: composing) { _, focused in
                 if focused { reader.scrollTo("kutana-chat-latest", anchor: .bottom) }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            composer(isReady: session != nil)
+            composer()
         }
     }
 
@@ -165,7 +208,29 @@ struct KutanaDirectChatScreen: View {
         }
     }
 
-    private func composer(isReady: Bool) -> some View {
+    private func receiptMark(_ receipt: Transport.Message.Receipt) -> some View {
+        HStack(spacing: -3) {
+            Image(systemName: "checkmark")
+            Image(systemName: "checkmark")
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(receipt == .read ? Color.blue : Color.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(receipt == .read ? "Lu" : "Reçu")
+    }
+
+    private func acknowledgeRead(_ note: Transport.Message) async {
+        guard active, !offlineFixture, !note.mine, let thread = activeThread,
+              let current = identity.session, !acknowledgedRead.contains(note.id),
+              receiptsInFlight.insert(note.id).inserted else { return }
+        defer { receiptsInFlight.remove(note.id) }
+        do {
+            try await identity.transport.receipt(thread: thread, message: note.id, read: true, session: current)
+            if identity.session?.id == current.id { acknowledgedRead.insert(note.id) }
+        } catch { }
+    }
+
+    private func composer() -> some View {
         VStack(spacing: 8) {
             if let error {
                 Text(error)
@@ -181,10 +246,7 @@ struct KutanaDirectChatScreen: View {
                     .focused($composing)
                     .disabled(pending != nil)
                     .accessibilityIdentifier("kutana-chat-compose")
-                if busy {
-                    ProgressView().frame(width: 44, height: 44)
-                } else {
-                    Button {
+                Button {
                         Task { await send() }
                     } label: {
                         Image(systemName: pending == nil ? "arrow.up.circle.fill" : "arrow.clockwise.circle.fill")
@@ -192,11 +254,10 @@ struct KutanaDirectChatScreen: View {
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(canSend(isReady) ? Color.accentColor : Color.secondary)
-                    .disabled(!canSend(isReady))
+                    .foregroundStyle(canSend ? Color.accentColor : Color.secondary)
+                    .disabled(!canSend)
                     .accessibilityLabel(pending == nil ? "Envoyer" : "Réessayer l’envoi")
                     .accessibilityIdentifier("kutana-chat-send")
-                }
             }
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
         }
@@ -205,8 +266,8 @@ struct KutanaDirectChatScreen: View {
         .background(.bar)
     }
 
-    private func canSend(_ ready: Bool) -> Bool {
-        ready && !busy && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var canSend: Bool {
+        !busy && !awaitedSession && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func load() async {
@@ -243,16 +304,28 @@ struct KutanaDirectChatScreen: View {
     }
 
     private func send() async {
-        guard active, !busy, let session = identity.session else { return }
+        guard active, !busy else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.count <= 4000, text.utf8.count <= 16000 else {
             error = "Le message est vide ou trop long."
             return
         }
         let operation = pending ?? (UUID(), text)
-        pending = operation
-        busy = true
+        withAnimation(reduceMotion ? nil : .spring(response: 0.27, dampingFraction: 0.87)) {
+            pending = operation
+        }
         error = nil
+        guard let session = identity.session else {
+            if offlineFixture { return }
+            awaitedSession = true
+            await identity.restore(profileKey: profileKey)
+            if identity.session == nil, identity.error != nil {
+                awaitedSession = false
+                self.error = "Le message est en attente. Réessaie dans un instant."
+            }
+            return
+        }
+        busy = true
         defer { busy = false }
         do {
             let result: Transport.Message
@@ -265,14 +338,16 @@ struct KutanaDirectChatScreen: View {
             } else { return }
             guard !Task.isCancelled, active, identity.session?.id == session.id else { return }
             if let thread = result.threadId { activeThread = thread }
-            if !messages.contains(where: { $0.id == result.id }) { messages.append(result) }
-            pending = nil
-            draft = ""
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                if !messages.contains(where: { $0.id == result.id }) { messages.append(result) }
+                pending = nil
+                draft = ""
+            }
         } catch Transport.Failure.requestRejected(401) {
             guard !Task.isCancelled, active else { return }
             identity.invalidate(session.id)
             await identity.restore(profileKey: profileKey)
-            self.error = "Session renouvelée. Ton brouillon est conservé."
+            self.error = "Le message est en attente. Tu peux réessayer."
         } catch Transport.Failure.requestRejected(404) {
             guard !Task.isCancelled, active else { return }
             pending = nil

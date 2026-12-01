@@ -3,6 +3,7 @@ create role anon;
 create role authenticated;
 create role service_role;
 \ir migration.sql
+\ir receipts.sql
 do $$
 declare
   a text := repeat('a',64);
@@ -26,6 +27,26 @@ begin
   end if;
   if public.kutana_chat_auto_access(tb,'messages',thread)->0->>'body' is distinct from 'Bonjour' then
     raise exception 'Recipient did not see first message';
+  end if;
+  if public.kutana_chat_auto_access(tb,'inbox')->0->>'incoming_id' is distinct from msg::text then
+    raise exception 'Inbox did not offer delivered acknowledgement anchor';
+  end if;
+  if public.kutana_chat_auto_access(ta,'messages',thread)->0->>'receipt' is distinct from 'sent' then
+    raise exception 'A server write was incorrectly shown as delivered';
+  end if;
+  begin
+    perform public.kutana_chat_auto_access(ta,'read',thread,p_id=>msg);
+    raise exception 'Sender forged own receipt';
+  exception when insufficient_privilege then null;
+  end;
+  perform public.kutana_chat_auto_access(tb,'delivered',thread,p_id=>msg);
+  if public.kutana_chat_auto_access(ta,'messages',thread)->0->>'receipt' is distinct from 'delivered' then
+    raise exception 'Delivery was not recorded';
+  end if;
+  perform public.kutana_chat_auto_access(tb,'read',thread,p_id=>msg);
+  perform public.kutana_chat_auto_access(tb,'delivered',thread,p_id=>msg);
+  if public.kutana_chat_auto_access(ta,'messages',thread)->0->>'receipt' is distinct from 'read' then
+    raise exception 'Read receipt rolled back';
   end if;
   perform public.kutana_chat_auto_access(tb,'send',thread,p_id=>gen_random_uuid(),p_body=>'Salut');
   if public.kutana_chat_auto_access(ta,'messages',thread)->0->>'body' is distinct from 'Salut' then

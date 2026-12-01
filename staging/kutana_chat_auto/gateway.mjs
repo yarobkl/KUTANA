@@ -82,10 +82,14 @@ export function gateway({apple,apiToken,fingerprint,rpc}) {
         if(!v)return response(404,{error:"contact_unavailable"});
         opts.p_peer=await fingerprint(v.owner);
         opts.p_label=v.title;
-      }else if(input.action==="messages"||input.action==="send"){
+      }else if(["messages","send","delivered","read"].includes(input.action)){
         if(!uuid(input.reference))return response(400,{error:"invalid_request"});
         opts.p_reference=input.reference;
       }else if(input.action!=="inbox")return response(400,{error:"invalid_request"});
+      if(input.action==="delivered"||input.action==="read"){
+        if(!uuid(input.id))return response(400,{error:"invalid_request"});
+        opts.p_id=input.id;
+      }
       if(input.action==="send_listing"||input.action==="send"){
         const body=typeof input.body==="string"?input.body.trim():"";
         if(!uuid(input.id)||!body||[...body].length>4000||utf8.encode(body).length>16000)return response(400,{error:"invalid_request"});
