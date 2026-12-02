@@ -317,6 +317,7 @@ struct KutanaCloudPreview: View {
     private var fixtureListingSubmission: KutanaListingSubmission {
         let arguments = ProcessInfo.processInfo.arguments
         let photoIncident = arguments.contains("-kutanaPublicationPhotoIncident")
+        let receiptGate = photoIncident && arguments.contains("-kutanaPublicationReceiptGate")
         let rejected = arguments.contains("-kutanaPublicationRejected")
         return KutanaListingSubmission(isTest: true, send: { snapshot in
             guard snapshot.input.p_city == "Brazzaville",
@@ -330,12 +331,14 @@ struct KutanaCloudPreview: View {
                   snapshot.input.p_description.hasPrefix("Ceci est un tst") else {
                 throw KutanaCloudPublication.Rejection.localPreparationFailed
             }
-            try await Task.sleep(for: Self.publicationFixtureDelay)
+            if receiptGate { try await waitForPublicationFixture(step: 1) }
+            else { try await Task.sleep(for: Self.publicationFixtureDelay) }
             if rejected { throw KutanaCloudPublication.Rejection.serverRefused }
             fixtureListingPendingID = snapshot.id
             throw KutanaCloudPublication.Rejection.unexpectedSavedRecord
         }, check: { id in
-            try await Task.sleep(for: Self.publicationFixtureDelay)
+            if receiptGate { try await waitForPublicationFixture(step: 2) }
+            else { try await Task.sleep(for: Self.publicationFixtureDelay) }
             return photoIncident && id == fixtureListingPendingID ? .published : .unresolved
         })
     }
@@ -790,6 +793,17 @@ struct KutanaCloudPreview: View {
             .sheet(isPresented: $showListingComposer) {
                 #if KUTANA_NATIVE_CANDIDATE
                 KutanaListingComposer(submission: listingPublication, auth: publicationAuth)
+                #if targetEnvironment(simulator)
+                    .overlay(alignment: .topTrailing) {
+                        if publishingTest, ProcessInfo.processInfo.arguments.contains("-kutanaPublicationReceiptGate"), fixtureReceiptGate < 2 {
+                            Button("Réponse simulée") { fixtureReceiptGate += 1 }
+                                .buttonStyle(.bordered)
+                                .padding(.trailing, 8)
+                                .padding(.top, 4)
+                                .accessibilityIdentifier("kutana-qa-release-listing-publication")
+                        }
+                    }
+                #endif
                 #else
                 KutanaListingComposer(submission: listingPublication)
                 #endif

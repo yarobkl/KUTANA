@@ -1,12 +1,13 @@
 import XCTest
 
 final class KutanaNativePublicationUITests: XCTestCase {
-    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, rejected: Bool = false, ownListing: Bool = false, applicationFixture: Bool = false, applicationSend: Bool = false, quickApply: Bool = false) -> XCUIApplication {
+    private func launch(market: Bool, guest: Bool = false, delayed: Bool = false, photoIncident: Bool = false, receiptGate: Bool = false, rejected: Bool = false, ownListing: Bool = false, applicationFixture: Bool = false, applicationSend: Bool = false, quickApply: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-kutanaVisualQA", "-kutanaPublicationUITest"] + (market ? ["-kutanaMarket"] : []) + (guest ? ["-kutanaPublicationGuest"] : [])
         if delayed { app.launchArguments += ["-kutanaPublicationDelayed"] }
         if photoIncident { app.launchArguments += ["-kutanaPublicationPhotoIncident"] }
+        if receiptGate { app.launchArguments += ["-kutanaPublicationReceiptGate"] }
         if rejected { app.launchArguments += ["-kutanaPublicationRejected"] }
         if ownListing { app.launchArguments += ["-kutanaOwnListingFixture", "-kutanaGalleryLifecycleQA"] }
         if applicationFixture { app.launchArguments += ["-kutanaApplicationPDFUITest"] }
@@ -192,17 +193,19 @@ final class KutanaNativePublicationUITests: XCTestCase {
     }
 
     func testMarketplaceTwoPhotosRemainOrderedWhileCheckingPublication() {
-        let app = launch(market: true, photoIncident: true)
+        let app = launch(market: true, photoIncident: true, receiptGate: true)
         openListingForm(in: app)
         XCTAssertTrue(app.staticTexts["Photo principale"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Photo 2"].exists)
         tap(app.buttons["kutana-review-listing"], in: app, scroll: true)
         assertPublicationProgress("sending", in: app)
+        tap(app.buttons["kutana-qa-release-listing-publication"], in: app)
         XCTAssertTrue(element("kutana-publication-pending", in: app).waitForExistence(timeout: 18))
         XCTAssertFalse(element("kutana-listing-published", in: app).exists)
         XCTAssertFalse(app.buttons["kutana-review-listing"].exists)
         tap(app.buttons["kutana-check-publication"], in: app, scroll: true)
         assertPublicationProgress("checking", in: app)
+        tap(app.buttons["kutana-qa-release-listing-publication"], in: app)
         XCTAssertTrue(element("kutana-listing-published", in: app).waitForExistence(timeout: 18))
         let cover = app.staticTexts["Photo principale"]
         for _ in 0..<7 where !cover.exists { nudge(app, down: true) }
