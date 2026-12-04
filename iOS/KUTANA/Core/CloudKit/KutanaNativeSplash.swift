@@ -96,6 +96,7 @@ private struct KutanaMarketOpening: View {
     @State private var letteringVisible = false
     @State private var captionVisible = false
     @State private var isLeaving = false
+    private let letters = Array("LUKA")
 
     var body: some View {
         GeometryReader { geometry in
@@ -135,8 +136,8 @@ private struct KutanaMarketOpening: View {
                 .rotationEffect(.degrees(logoLanded ? 0 : -7))
 
             HStack(spacing: 6) {
-                ForEach(Array("LUKA".enumerated()), id: \.offset) { index, letter in
-                    Text(String(letter))
+                ForEach(letters.indices, id: \.self) { index in
+                    Text(String(letters[index]))
                         .font(.system(size: min(49, size.width * 0.121), weight: .heavy))
                         .opacity(letteringVisible ? 1 : 0)
                         .offset(y: letteringVisible ? 0 : 12)
