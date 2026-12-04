@@ -1,0 +1,75 @@
+name: LUKA opening animation QA
+on:
+  push:
+    branches: [design/luka-opening-rebound]
+permissions:
+  contents: read
+jobs:
+  opening:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build native iPhone simulator candidate and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/luka-opening-build" CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: Capture the real launch from SpringBoard with synthetic content
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/luka-opening-proof"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source.txt"
+          xcrun simctl list devices booted > "$out/simulator.txt"
+          app="$(find "$RUNNER_TEMP/luka-opening-build/Build/Products" -type d -name KUTANANative.app -print -quit)"
+          test -d "$app"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          xcrun simctl install "$DEVICE" "$app"
+          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100
+          xcrun simctl launch "$DEVICE" "$bundle" -kutanaVisualQA -kutanaMarket
+          sleep 3
+          xcrun simctl terminate "$DEVICE" "$bundle"
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --mask=ignored "$out/LUKA-ouverture-iPhone.mp4" > "$out/recording.log" 2>&1 &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$recorder"
+          xcrun simctl launch "$DEVICE" "$bundle" -kutanaVisualQA -kutanaMarket
+          sleep 4
+          kill -INT "$recorder"
+          wait "$recorder" || true
+          test -s "$out/LUKA-ouverture-iPhone.mp4"
+          xcrun simctl io "$DEVICE" screenshot "$out/after-opening.png"
+          xcrun simctl terminate "$DEVICE" "$bundle" || true
+      - name: Verify the welcome, tab navigation and notification targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
+            -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/luka-opening-build" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeWelcomeUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeTabNavigationUITests \
+            -only-testing:KUTANANativeProfileUITests/KutanaNativeAlertRoutingUITests \
+            -resultBundlePath "$RUNNER_TEMP/luka-opening.xcresult" test-without-building
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: luka-native-opening-proof
+          path: |
+            ${{ runner.temp }}/luka-opening-proof/
+            ${{ runner.temp }}/luka-opening.xcresult/
+          if-no-files-found: warn
+          retention-days: 7

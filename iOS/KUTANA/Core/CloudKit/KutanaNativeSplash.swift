@@ -92,200 +92,99 @@ struct KutanaNativeLaunch: View {
 private struct KutanaMarketOpening: View {
     let unlock: () -> Void
     let finish: () -> Void
-    @State private var taglineOpacity = 0.0
-    @State private var line: CGFloat = 0
-    @State private var lineOpacity = 1.0
-    @State private var loupeAngle = 0.0
-    @State private var loupeOpacity = 0.0
-    @State private var word: CGFloat = 0
-    @State private var brandOpacity = 1.0
-    @State private var lead: CGFloat = 0
-    @State private var outline: CGFloat = 0
-    @State private var inkOpacity = 1.0
-    @State private var curtain = 1.0
-    @State private var revealSearch = 0.0
-    @State private var searchFrame: CGRect = .null
+    @State private var logoLanded = false
+    @State private var letteringVisible = false
+    @State private var captionVisible = false
+    @State private var isLeaving = false
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let titleY = size.height * 0.635
-            let sloganY = size.height * 0.69
-            let captionSize = min(18, size.width * 0.039)
-            let slogan = "Donnez une seconde vie à vos articles."
-            let measured = (slogan as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: captionSize)]).width
-            let lastLineWidth = min(size.width * 0.93, measured)
-            let lineY = min(size.height * 0.75, sloganY + captionSize * 1.48)
-            let start = CGPoint(x: size.width / 2 + lastLineWidth / 2, y: lineY)
             ZStack {
-                // Cut only the transient overlay, never the underlying native view.
-                ZStack {
-                    photo(size)
-                    brand(size: size, titleY: titleY, sloganY: sloganY, captionSize: captionSize, slogan: slogan)
-                        .opacity(brandOpacity)
-                    Path { path in
-                        let left = size.width / 2 - lastLineWidth / 2
-                        path.move(to: CGPoint(x: left, y: lineY))
-                        path.addLine(to: CGPoint(x: left + lastLineWidth, y: lineY))
-                    }
-                    .trim(from: 0, to: line)
-                    .stroke(KutanaTheme.champagne.opacity(0.34 * lineOpacity), style: StrokeStyle(lineWidth: 1.2))
-                    if !searchFrame.isNull {
-                        RoundedRectangle(cornerRadius: min(searchFrame.height / 2, 22), style: .continuous)
-                            .frame(width: searchFrame.width + 2, height: searchFrame.height + 2)
-                            .position(x: searchFrame.midX, y: searchFrame.midY)
-                            .opacity(revealSearch)
-                            .blendMode(.destinationOut)
-                    }
-                }
-                .compositingGroup()
-                .opacity(curtain)
-
-                if !searchFrame.isNull {
-                    let route = KutanaSearchStroke(start: start, field: searchFrame, isLead: true)
-                    let edge = KutanaSearchStroke(start: start, field: searchFrame, isLead: false)
-                    route.trim(from: max(0, lead - 0.17), to: lead)
-                        .stroke(KutanaTheme.champagne, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                        .opacity(inkOpacity * Double(1 - min(1, outline * 5)))
-                    edge.trim(from: 0, to: outline)
-                        .stroke(KutanaTheme.warmGradient, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .opacity(inkOpacity)
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: min(17, searchFrame.height * 0.45), weight: .medium))
-                        .rotationEffect(.degrees(loupeAngle))
-                        .foregroundStyle(KutanaTheme.accent)
-                        .frame(width: 26, height: 24)
-                        .background(Color(uiColor: UIColor { traits in
-                            traits.userInterfaceStyle == .dark
-                                ? UIColor(white: 0.12, alpha: 1)
-                                : UIColor(red: 0.89, green: 0.89, blue: 0.92, alpha: 1)
-                        }), in: RoundedRectangle(cornerRadius: 7))
-                        .position(x: searchFrame.minX + 19, y: searchFrame.midY)
-                        .opacity(loupeOpacity)
-                }
-
-                KutanaSearchGeometry { frame in
-                    if searchFrame != frame { searchFrame = frame }
-                }
-                .frame(width: size.width, height: size.height)
+                Color("KutanaLaunchBackground")
+                Image("KutanaLaunchMarket")
+                    .resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                KutanaOpeningFilm()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.58), Color.black.opacity(0.72)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                signature(size)
+                    .position(x: size.width / 2, y: size.height * 0.62)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .opacity(isLeaving ? 0 : 1)
         }
         .task { await animate() }
     }
 
-    private func photo(_ size: CGSize) -> some View {
-        ZStack {
-            Color("KutanaLaunchBackground")
-            Image("KutanaLaunchMarket")
+    private func signature(_ size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            Image("KutanaYaroOpening")
                 .resizable()
-                .scaledToFill()
-                .frame(width: size.width, height: size.height)
-                .clipped()
-            KutanaOpeningFilm()
-                .frame(width: size.width, height: size.height)
-                .clipped()
+                .scaledToFit()
+                .frame(width: min(105, size.width * 0.27), height: min(70, size.height * 0.09))
+                .opacity(logoLanded ? 1 : 0)
+                .offset(y: logoLanded ? 0 : -min(92, size.height * 0.12))
+                .scaleEffect(logoLanded ? 1 : 0.88)
+                .rotationEffect(.degrees(logoLanded ? 0 : -7))
 
-        }
-    }
-
-    @ViewBuilder private func brand(size: CGSize, titleY: CGFloat, sloganY: CGFloat, captionSize: CGFloat, slogan: String) -> some View {
-        Image("KutanaYaroOpening")
-            .resizable()
-            .scaledToFit()
-            .frame(width: min(103, size.width * 0.27), height: size.height * 0.082)
-            .position(x: size.width / 2, y: size.height * 0.551)
-        Text("KUTANA")
-            .font(.system(size: min(33, size.width * 0.078), weight: .bold))
-            .tracking(4)
-            .foregroundStyle(Color(red: 1, green: 0.956, blue: 0.882))
-            .fixedSize()
-            .mask(alignment: .leading) {
-                GeometryReader { proxy in
-                    Rectangle().frame(width: proxy.size.width * word)
+            HStack(spacing: 6) {
+                ForEach(Array("LUKA".enumerated()), id: \.offset) { index, letter in
+                    Text(String(letter))
+                        .font(.system(size: min(49, size.width * 0.121), weight: .heavy))
+                        .opacity(letteringVisible ? 1 : 0)
+                        .offset(y: letteringVisible ? 0 : 12)
+                        .scaleEffect(letteringVisible ? 1 : 0.94)
+                        .animation(.spring(response: 0.36, dampingFraction: 0.8)
+                            .delay(Double(index) * 0.047), value: letteringVisible)
                 }
             }
-            .position(x: size.width / 2, y: titleY)
+            .foregroundStyle(Color(red: 1, green: 0.956, blue: 0.882))
+            .accessibilityLabel("LUKA")
+            .padding(.top, 10)
 
-        VStack(spacing: max(1, captionSize * 0.15)) {
-            Text("Explorez les offres d’emploi.")
-            Text(slogan)
+            Text("Tout ce que tu cherches, au même endroit.")
+                .font(.system(size: min(16, size.width * 0.044), weight: .medium))
+                .foregroundStyle(Color(red: 0.984, green: 0.91, blue: 0.79))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: min(340, size.width * 0.86))
+                .padding(.top, 9)
+                .opacity(captionVisible ? 1 : 0)
+                .offset(y: captionVisible ? 0 : 8)
+
+            Capsule()
+                .fill(KutanaTheme.champagne.opacity(0.8))
+                .frame(width: 40, height: 1.5)
+                .scaleEffect(x: captionVisible ? 1 : 0.01)
+                .opacity(captionVisible ? 1 : 0)
+                .padding(.top, 14)
         }
-        .font(.system(size: captionSize, weight: .regular))
-        .foregroundStyle(Color(red: 0.984, green: 0.91, blue: 0.79))
-        .lineLimit(1)
-        .minimumScaleFactor(0.75)
-        .frame(width: size.width * 0.94)
-        .position(x: size.width / 2, y: sloganY)
-        .opacity(taglineOpacity)
     }
 
     @MainActor private func animate() async {
         do {
-            try await Task.sleep(for: .milliseconds(240))
-            withAnimation(.easeInOut(duration: 0.82)) { word = 1 }
-            try await Task.sleep(for: .milliseconds(150))
-            withAnimation(.linear(duration: 2.10)) { line = 1 }
-            try await Task.sleep(for: .milliseconds(650))
-            withAnimation(.easeOut(duration: 0.25)) { taglineOpacity = 1 }
-            // Keep the full two-line message and a measured reading window.
-            try await Task.sleep(for: .milliseconds(1480))
-            withAnimation(.easeInOut(duration: 0.5)) { lead = 1 }
-            withAnimation(.easeOut(duration: 0.25)) { lineOpacity = 0 }
-            try await Task.sleep(for: .milliseconds(125))
-            withAnimation(.easeOut(duration: 0.37)) { brandOpacity = 0 }
-            try await Task.sleep(for: .milliseconds(300))
-            // Cover the stationary system glyph before the search window appears.
-            loupeOpacity = 1
-            withAnimation(.easeOut(duration: 0.25)) { revealSearch = 1 }
-            withAnimation(.easeInOut(duration: 1.0)) {
-                outline = 1
-                loupeAngle = 360
-            }
-            withAnimation(.easeInOut(duration: 0.56).delay(0.10)) { curtain = 0 }
-            try await Task.sleep(for: .milliseconds(680))
+            // The catalogue is already mounted. All beats overlap and no network call holds the intro.
+            try await Task.sleep(for: .milliseconds(50))
+            withAnimation(.spring(response: 0.46, dampingFraction: 0.61)) { logoLanded = true }
+            try await Task.sleep(for: .milliseconds(200))
+            letteringVisible = true
+            try await Task.sleep(for: .milliseconds(225))
+            withAnimation(.easeOut(duration: 0.29)) { captionVisible = true }
+            try await Task.sleep(for: .milliseconds(720))
+            withAnimation(.easeInOut(duration: 0.32)) { isLeaving = true }
+            try await Task.sleep(for: .milliseconds(260))
             unlock()
-            try await Task.sleep(for: .milliseconds(300))
-            withAnimation(.easeOut(duration: 0.28)) {
-                loupeOpacity = 0
-                inkOpacity = 0
-            }
-            try await Task.sleep(for: .milliseconds(285))
+            try await Task.sleep(for: .milliseconds(75))
             finish()
         } catch {
-            // Overlay disappearance cancels the animation; no delayed callbacks mutate state.
+            // Reduce Motion bypasses or dismisses the overlay. A cancelled view must not call back.
         }
-    }
-}
-
-private struct KutanaSearchStroke: Shape {
-    var start: CGPoint
-    var field: CGRect
-    var isLead: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let box = field.insetBy(dx: -0.5, dy: -0.5)
-        let r = min(box.height / 2, 22)
-        let left = CGPoint(x: box.minX + r, y: box.minY + r)
-        let right = CGPoint(x: box.maxX - r, y: box.minY + r)
-        let edge = CGPoint(x: box.maxX, y: right.y)
-        var path = Path()
-        if isLead {
-            let gutter = min(rect.maxX - 5, box.maxX + 8)
-            path.move(to: start)
-            path.addCurve(to: edge,
-                          control1: CGPoint(x: gutter, y: start.y - 8),
-                          control2: CGPoint(x: gutter, y: edge.y + 24))
-        } else {
-            path.move(to: edge)
-            path.addArc(center: right, radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-            path.addLine(to: CGPoint(x: left.x, y: box.maxY))
-            path.addArc(center: left, radius: r, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
-            path.addLine(to: CGPoint(x: right.x, y: box.minY))
-            path.addArc(center: right, radius: r, startAngle: .degrees(270), endAngle: .degrees(360), clockwise: false)
-            path.closeSubpath()
-        }
-        return path
     }
 }
 
@@ -333,55 +232,4 @@ private struct KutanaOpeningFilm: UIViewRepresentable {
     }
 }
 
-/// Read the visible UIKit search field's public geometry. Never use a guessed
-/// position: if the field isn't visible there is a simple fade instead of a trace.
-private struct KutanaSearchGeometry: UIViewRepresentable {
-    let report: (CGRect) -> Void
-
-    func makeUIView(context: Context) -> Probe {
-        let view = Probe()
-        view.isUserInteractionEnabled = false
-        view.accessibilityElementsHidden = true
-        view.report = report
-        return view
-    }
-
-    func updateUIView(_ view: Probe, context: Context) { view.report = report }
-
-    final class Probe: UIView {
-        var report: ((CGRect) -> Void)?
-        private var task: Task<Void, Never>?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            task?.cancel()
-            guard window != nil else { return }
-            task = Task { @MainActor [weak self] in
-                for _ in 0..<20 {
-                    guard let self, !Task.isCancelled, let window = self.window else { return }
-                    if !self.bounds.isEmpty, let frame = self.findSearch(in: window) {
-                        self.report?(frame)
-                        return
-                    }
-                    try? await Task.sleep(for: .milliseconds(75))
-                }
-            }
-        }
-
-        private func findSearch(in view: UIView) -> CGRect? {
-            guard !view.isHidden, view.alpha > 0.01 else { return nil }
-            if let bar = view as? UISearchBar, bar.window != nil {
-                let field = bar.searchTextField
-                let frame = field.convert(field.bounds, to: self)
-                if frame.width >= 120, frame.height >= 25, frame.height <= 72,
-                   frame.minY >= 0, frame.maxY < bounds.height * 0.48,
-                   bounds.contains(frame) { return frame }
-            }
-            for child in view.subviews.reversed() {
-                if let frame = findSearch(in: child) { return frame }
-            }
-            return nil
-        }
-    }
-}
 #endif
