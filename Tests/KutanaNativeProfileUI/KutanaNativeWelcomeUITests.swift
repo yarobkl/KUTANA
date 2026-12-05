@@ -1,13 +1,19 @@
 import XCTest
 
 final class KutanaNativeWelcomeUITests: XCTestCase {
-    func testGuestSeesWelcomeCanSkipAndCanReplayFromAccount() {
+    func testGuestSeesBilingualWelcomeCanSkipAndOpenGuideFromAccount() {
         continueAfterFailure = false
         let app = launchAsGuest()
         let title = app.staticTexts["kutana-welcome-title"]
         let skip = app.buttons["kutana-welcome-skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 20))
-        XCTAssertEqual(title.label, "Bienvenue sur KUTANA !")
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Bienvenue sur LUKA")
+        XCTAssertEqual(app.staticTexts["kutana-welcome-lingala"].label, "MBOTE BOYE MALAMU")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "LUKA-accueil-bilingue-premier-lancement"
+        capture.lifetime = .keepAlways
+        add(capture)
         XCTAssertTrue(app.staticTexts["Tu peux explorer sans compte."].exists)
         skip.tap()
         XCTAssertTrue(app.staticTexts["kutana-market-title"].waitForExistence(timeout: 10))
@@ -18,6 +24,7 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
         XCTAssertTrue(account.waitForExistence(timeout: 20))
         waitForHittable(account)
         XCTAssertFalse(title.exists)
+        XCTAssertFalse(app.staticTexts["kutana-welcome-lingala"].exists)
         account.tap()
         let guide = app.descendants(matching: .any)["kutana-welcome-open-guide"].firstMatch
         for _ in 0..<4 where !guide.isHittable { app.swipeUp() }
@@ -44,7 +51,7 @@ final class KutanaNativeWelcomeUITests: XCTestCase {
     }
 
     private func waitForHittable(_ element: XCUIElement) {
-        // The intro animation briefly exposes the tab before accepting touches.
+        // Wait for the native catalogue and account tab.
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             element.exists && element.isHittable
         }, object: nil)
