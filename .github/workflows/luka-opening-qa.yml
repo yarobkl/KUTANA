@@ -15,17 +15,18 @@ jobs:
       - run: brew install xcodegen
       - run: xcodegen generate
       - name: Build native iPhone simulator candidate and tests
+        id: build_candidate
         shell: bash
         run: |
           set -euo pipefail
-          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]))')"
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x for r in sorted(d,reverse=True) if ".iOS-" in r for x in d[r] if x["name"].startswith("iPhone") and x["isAvailable"]]; print(next((x["udid"] for x in a if x["name"] in ("iPhone 17","iPhone 17 Pro")),a[0]["udid"]))')"
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           xcodebuild -project KUTANA.xcodeproj -scheme KUTANA-Native-Profile-QA \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/luka-opening-build" CODE_SIGNING_ALLOWED=NO build-for-testing
-      - name: Capture the real launch from SpringBoard with synthetic content
+      - name: Record first-install handwriting and the returning cold launch
         shell: bash
         run: |
           set -euo pipefail
@@ -38,22 +39,36 @@ jobs:
           bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           xcrun simctl install "$DEVICE" "$app"
           xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100
-          xcrun simctl launch "$DEVICE" "$bundle" -kutanaVisualQA -kutanaMarket
-          sleep 3
-          xcrun simctl terminate "$DEVICE" "$bundle"
-          xcrun simctl io "$DEVICE" recordVideo --codec=h264 --mask=ignored "$out/LUKA-ouverture-iPhone.mp4" > "$out/recording.log" 2>&1 &
-          recorder=$!
-          trap 'kill -INT "$recorder" 2>/dev/null || true' EXIT
-          sleep 2
-          kill -0 "$recorder"
-          xcrun simctl launch "$DEVICE" "$bundle" -kutanaVisualQA -kutanaMarket
-          sleep 4
-          kill -INT "$recorder"
-          wait "$recorder" || true
-          test -s "$out/LUKA-ouverture-iPhone.mp4"
-          xcrun simctl io "$DEVICE" screenshot "$out/after-opening.png"
-          xcrun simctl terminate "$DEVICE" "$bundle" || true
+          recorder=""
+          trap 'if [[ -n "$recorder" ]]; then kill -INT "$recorder" 2>/dev/null || true; fi' EXIT
+          record_opening() {
+            local name="$1" first="$2"
+            xcrun simctl terminate "$DEVICE" "$bundle" 2>/dev/null || true
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --mask=ignored "$out/$name.mp4" > "$out/$name.log" 2>&1 &
+            recorder=$!
+            sleep 2
+            kill -0 "$recorder"
+            if [[ "$first" == 1 ]]; then
+              # This fresh, simulator-only welcome receipt does not reset or modify any device data.
+              # SIMCTL_CHILD_ passes the UUID into the app while preserving the public catalogue fixture.
+              SIMCTL_CHILD_KUTANA_WELCOME_UI_TEST="$(uuidgen)" \
+                xcrun simctl launch "$DEVICE" "$bundle" -kutanaVisualQA -kutanaMarket
+            else
+              xcrun simctl launch "$DEVICE" "$bundle" -kutanaVisualQA -kutanaMarket
+            fi
+            sleep 5
+            xcrun simctl io "$DEVICE" screenshot "$out/$name.png"
+            kill -INT "$recorder"
+            wait "$recorder" || true
+            recorder=""
+            test -s "$out/$name.mp4"
+            xcrun simctl terminate "$DEVICE" "$bundle" || true
+          }
+
+          record_opening "LUKA-premier-lancement-MBOTE" 1
+          record_opening "LUKA-ouverture-Vague-cuivree" 0
       - name: Verify the welcome, tab navigation and notification targets
+        if: ${{ !cancelled() && steps.build_candidate.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
