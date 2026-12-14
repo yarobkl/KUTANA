@@ -88,6 +88,14 @@ actor KutanaAPI {
         ])
     }
 
+    func activeJobRelays() async throws -> [JobRelay] {
+        try await get("job_relays", query: [
+            URLQueryItem(name: "select", value: "reference,source_url,title,company,city,contract_type,closes_on"),
+            URLQueryItem(name: "order", value: "closes_on.asc,reference.asc"),
+            URLQueryItem(name: "limit", value: "50")
+        ])
+    }
+
     func notifications(accessToken: String) async throws -> [KutanaNotification] {
         try await get("notifications", query: [
             URLQueryItem(name: "select", value: "id,kind,title,body,reference_id,created_at,read_at"),

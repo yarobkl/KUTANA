@@ -10,6 +10,7 @@ struct JobsView: View {
     @State private var favoritesOnly = false
     @State private var favoriteIDs: Set<UUID> = []
     @State private var records: [JobRecord] = []
+    @State private var relayed: [JobRelay] = []
     @State private var loading = false
     @State private var hasLoaded = false
     @State private var errorMessage: String?
@@ -36,8 +37,23 @@ struct JobsView: View {
         }
     }
 
-    private var cities: [String] { Array(Set((isPreview ? previewRecords : records).map(\.city))).sorted() }
-    private var contracts: [String] { Array(Set((isPreview ? previewRecords : records).map(\.contract_type))).sorted() }
+    private var visibleRelays: [JobRelay] {
+        guard !isPreview, !favoritesOnly else { return [] }
+        return relayed.filter { job in
+            job.officialURL != nil &&
+            (query.isEmpty || [job.title, job.company, job.city, job.contract_type, job.reference]
+                .contains { $0.localizedCaseInsensitiveContains(query) }) &&
+            (cityFilter == nil || job.city == cityFilter) &&
+            (contractFilter == nil || job.contract_type == contractFilter)
+        }
+    }
+
+    private var cities: [String] {
+        Array(Set((isPreview ? previewRecords : records).map(\.city) + relayed.map(\.city))).sorted()
+    }
+    private var contracts: [String] {
+        Array(Set((isPreview ? previewRecords : records).map(\.contract_type) + relayed.map(\.contract_type))).sorted()
+    }
 
     var body: some View {
         NavigationStack {
@@ -83,6 +99,26 @@ struct JobsView: View {
                 if let errorMessage {
                     Section { Text(errorMessage).foregroundStyle(.red).font(.footnote) }
                 }
+                if !visibleRelays.isEmpty {
+                    Section("Offres relayées · ACPE") {
+                        ForEach(visibleRelays) { job in
+                            if let url = job.officialURL {
+                                Link(destination: url) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(job.title).font(.headline).foregroundStyle(.primary)
+                                        Text(job.company).font(.subheadline).foregroundStyle(.secondary)
+                                        Text("\(job.city) · \(job.contract_type) · Jusqu’au \(job.readableDeadline)")
+                                        Text("ACPE · \(job.reference)")
+                                        Label("Voir l’offre officielle", systemImage: "arrow.up.right")
+                                            .foregroundStyle(KutanaTheme.accent)
+                                    }
+                                    .font(.caption)
+                                    .padding(.vertical, 7)
+                                }
+                            }
+                        }
+                    }
+                }
                 if !loading || hasLoaded || isPreview {
                 Section(isPreview ? "Offres de démonstration" : "Offres récentes") {
                     ForEach(visible) { job in
@@ -119,7 +155,7 @@ struct JobsView: View {
                             .modifier(KutanaTransitionSource(id: job.id, namespace: navigationNamespace))
                         }
                     }
-                    if visible.isEmpty && !loading && hasLoaded {
+                    if visible.isEmpty && visibleRelays.isEmpty && !loading && hasLoaded {
                         ContentUnavailableView("Aucune offre", systemImage: "briefcase",
                             description: Text("Essayez d'autres critères de recherche."))
                     }
@@ -152,8 +188,12 @@ struct JobsView: View {
         guard let configuration = identity.configuration else { return }
         loading = true; errorMessage = nil
         defer { loading = false; hasLoaded = true }
-        do { records = try await KutanaAPI(configuration: configuration).publishedJobs() }
+        let api = KutanaAPI(configuration: configuration)
+        // The relay table may not have shipped on older servers; normal jobs still load.
+        async let relayResult = try? api.activeJobRelays()
+        do { records = try await api.publishedJobs() }
         catch { errorMessage = "Impossible de charger les offres. Réessayez." }
+        relayed = await relayResult ?? []
     }
 
     @MainActor private func loadFavorites() async {
