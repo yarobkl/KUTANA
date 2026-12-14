@@ -27,6 +27,31 @@ struct JobRecord: Identifiable, Codable, Sendable {
     let created_at: Date
 }
 
+struct JobRelay: Identifiable, Codable, Sendable {
+    let reference: String
+    let source_url: String
+    let title: String
+    let company: String
+    let city: String
+    let contract_type: String
+    let closes_on: String
+
+    var id: String { reference }
+    var officialURL: URL? {
+        guard let components = URLComponents(string: source_url),
+              components.scheme == "https", components.host == "www.acpe.cg",
+              components.user == nil, components.password == nil, components.port == nil,
+              components.query == nil, components.fragment == nil,
+              components.path.range(of: #"^/(public/)?details-offre-emplois/[0-9]+$"#, options: .regularExpression) != nil
+        else { return nil }
+        return components.url
+    }
+    var readableDeadline: String {
+        let parts = closes_on.split(separator: "-")
+        return parts.count == 3 ? "\(parts[2])/\(parts[1])/\(parts[0])" : closes_on
+    }
+}
+
 struct ListingImageLink: Codable, Sendable {
     let storage_path: String
 }
